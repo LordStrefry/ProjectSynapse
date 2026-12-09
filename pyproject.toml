@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synapse-os"
+version = "0.1.0"
+description = "SYNAPSE - a local-first personal AI knowledge operating system built around an Obsidian vault"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "SYNAPSE contributors" }]
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "pydantic>=2.6,<3",
+  "httpx>=0.27",
+  "pyyaml>=6.0",
+  "watchdog>=4.0",
+  "numpy>=1.26",
+  "python-multipart>=0.0.9",
+  "pypdf>=4.0",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "python-pptx>=0.6.23",
+  "beautifulsoup4>=4.12",
+  "networkx>=3.2",
+  "defusedxml>=0.7",
+  # Operating-system credential store (Windows Credential Manager / macOS Keychain) for API keys
+  "keyring>=25",
+  # Model Context Protocol: the zero-cost way to use SYNAPSE from Claude Desktop / Claude Code
+  "mcp>=2.3,<3",
+]
+
+[project.optional-dependencies]
+# Metered Anthropic API provider. OFF by default; never used in zero-cost mode.
+claude-api = ["anthropic>=2.0,<3"]
+# Better local embeddings without Ollama (downloads a ~30 MB static model on first use)
+embeddings = ["model2vec>=0.4"]
+# Local speech recognition on the desktop (downloads a Whisper model on first use)
+voice = ["faster-whisper>=1.0"]
+# Optical character recognition for scanned PDFs/images (also needs the Tesseract binary)
+ocr = ["pytesseract>=0.3.10", "Pillow>=10"]
+dev = ["pytest>=8", "reportlab>=4"]
+all = ["synapse-os[embeddings,voice,ocr]"]
+
+[project.scripts]
+synapse = "synapse_os.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["synapse_os*"]
+
+[tool.setuptools.package-data]
+synapse_os = ["db/migrations/*.sql", "static/**/*", "vault/templates/*.md", "assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "live: tests that call real external APIs (run with SYNAPSE_LIVE_TESTS=1)",
+  "slow: slower integration tests",
+]

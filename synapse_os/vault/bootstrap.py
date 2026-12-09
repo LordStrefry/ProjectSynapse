@@ -1,0 +1,353 @@
+"""Create (or repair) the SYNAPSE vault layout. Never overwrites existing files."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ..knowledge.taxonomy import GROUPS
+from ..schema import RELATION_TYPES, VAULT_FOLDERS, VERIFICATION_STATUSES
+from ..util import iso, new_id
+
+HOME_NOTE = """---
+id: sys_home
+type: system
+title: SYNAPSE Home
+tags: [type/system]
+privacy: personal
+synapse: 1
+---
+# SYNAPSE Home
+
+> [!abstract] Your living knowledge base
+> This vault is the permanent, human-readable memory of SYNAPSE. Every note is plain Markdown that
+> stays useful in Obsidian even if SYNAPSE never runs again. SYNAPSE keeps search indexes and the
+> knowledge graph in a separate database that can always be rebuilt from these files.
+
+## Where things live
+- [[About this vault]] — note format, relationship types, verification statuses
+- `01 - Knowledge` — one note per concept, entity or procedure (no duplicate copies per discipline)
+- `02 - Research` — research sessions with their questions, sources and conclusions
+- `03 - Sources` — papers, web pages, guidance documents and ingested files
+- `04 - Conversations` — conversation records (private conversations are never written here)
+- `05 - Projects` — project workspaces
+- `07 - Personal` — [[Profile]]: only what you explicitly want SYNAPSE to remember
+- `09 - Discovery` — open questions and hypotheses
+- `10 - Maps of Content` — generated maps per domain
+- `13 - Review Queue` — [[Review Queue]]: low-confidence claims, possible duplicates, conflicts
+- [[Reflection Log]] — corrections, changed conclusions and lessons learned
+
+## How SYNAPSE writes here
+- It only edits the sections it manages (Claims, Relationships, Open Questions, Sources, History)
+  and the frontmatter. Your **Notes** sections are never rewritten.
+- Every overwrite is preceded by a version snapshot; deletions go to a recoverable trash.
+- AI-generated statements are labelled `ai-generated` until verified against a source.
+"""
+
+ABOUT_NOTE_TEMPLATE = """---
+id: sys_about
+type: system
+title: About this vault
+tags: [type/system]
+privacy: public
+synapse: 1
+---
+# About this vault
+
+## Note format
+SYNAPSE notes are standard Obsidian Markdown with YAML frontmatter. Fields SYNAPSE understands:
+
+| Field | Meaning |
+|---|---|
+| `id` | Stable identifier. Never change it; SYNAPSE uses it to track renames. |
+| `type` | concept, entity, procedure, question, hypothesis, source, document, conversation, research, project, personal, moc, deck |
+| `aliases` | Other names (Obsidian uses these for link suggestions too) |
+| `domain` / `domains` | Primary and secondary knowledge domains |
+| `status` | Verification status (below) |
+| `privacy` | public, personal, private, academic-confidential, restricted |
+| `sources` | Source note ids supporting this note |
+| `importance` | 1–5, your own rating |
+
+### Claims
+```
+## Claims
+- Statement.[^src_id] [evidence:: cohort] [status:: source-supported] ^c-xxxxxxxx
+```
+Footnote labels are source note ids; the footnote definitions link to the source notes.
+
+### Relationships
+```
+## Relationships
+- causes:: [[Other Note]] [confidence:: 0.8] [sources:: src_id] [status:: accepted]
+```
+You can type relationships yourself (`- inhibits:: [[X]]`); SYNAPSE records them as your assertion.
+Causal and mechanistic relationships proposed by AI stay `proposed` until a source supports them.
+
+## Relationship types
+{relations}
+
+## Verification statuses
+{statuses}
+
+## Privacy classes
+- **public** – fine to share
+- **personal** – your general knowledge; may go to AI providers you enabled
+- **private** – never sent to external AI without per-request approval
+- **academic-confidential** – unpublished/confidential academic material; local only
+- **restricted** – sensitive or regulated data; local only, excluded from exports by default
+"""
+
+PROFILE_NOTE = """---
+id: per_profile
+type: personal
+title: Profile
+tags: [type/personal]
+privacy: private
+synapse: 1
+---
+# Profile
+
+> [!info] Personal memory
+> SYNAPSE remembers personal information **only** when it is written here (by you, or after you
+> approve a suggestion). Delete a line to make SYNAPSE forget it. This note is `private`: it is never
+> sent to external AI providers unless you change that.
+
+## Interests
+
+## Preferences
+
+## Learning preferences
+
+## Goals
+
+## Ongoing projects
+"""
+
+REFLECTION_LOG = """---
+id: sys_reflection_log
+type: system
+role: reflection-log
+title: Reflection Log
+tags: [type/system]
+privacy: personal
+synapse: 1
+---
+# Reflection Log
+
+> [!info] Reflective memory
+> Corrections, changed conclusions, lessons learned and identified knowledge gaps. Older conclusions
+> are never silently erased: each entry explains what changed and why.
+
+"""
+
+REVIEW_QUEUE = """---
+id: sys_review_queue
+type: system
+role: review-queue
+title: Review Queue
+tags: [type/system]
+privacy: personal
+synapse: 1
+---
+# Review Queue
+
+> [!info] Generated by SYNAPSE
+> This page is regenerated from SYNAPSE's review queue. Resolve items in the SYNAPSE app
+> (Review page) or edit the linked notes directly.
+
+"""
+
+DOMAINS_NOTE = """---
+id: sys_domains
+type: system
+role: domains
+title: Domains
+tags: [type/system]
+privacy: public
+synapse: 1
+---
+# Domains
+
+Custom knowledge domains (in addition to SYNAPSE's built-in taxonomy). One per line:
+`- key | Label | group | keyword, keyword, ...`
+
+## Custom domains
+"""
+
+TEMPLATES = {
+    "Concept.md": """---
+type: concept
+title: "{{title}}"
+aliases: []
+domain:
+domains: []
+status: user-asserted
+privacy: personal
+---
+# {{title}}
+
+> [!abstract] Summary
+>
+
+## Notes
+
+## Claims
+
+## Relationships
+
+## Open Questions
+""",
+    "Source.md": """---
+type: source
+title: "{{title}}"
+source_kind: article
+authors: []
+year:
+venue:
+doi:
+url:
+status: unverified
+privacy: personal
+---
+# {{title}}
+
+## Abstract
+
+## Key findings
+
+## My notes
+""",
+    "Project.md": """---
+type: project
+title: "{{title}}"
+project_status: active
+privacy: personal
+---
+# {{title}}
+
+## Overview
+
+## Objectives
+- [ ]
+
+## Tasks
+- [ ]
+
+## Decisions
+
+## Open Questions
+""",
+    "Procedure.md": """---
+type: procedure
+title: "{{title}}"
+privacy: personal
+---
+# {{title}}
+
+> [!abstract] Summary
+>
+
+## Steps
+1.
+
+## Notes
+""",
+    "Question.md": """---
+type: question
+title: "{{title}}"
+privacy: personal
+---
+# {{title}}
+
+## Why it matters
+
+## What I already know
+
+## Open Questions
+- [ ] {{title}}
+""",
+}
+
+CSS_SNIPPET = """/* SYNAPSE styling for Obsidian (Settings -> Appearance -> CSS snippets -> synapse) */
+.callout[data-callout="abstract"] { --callout-color: 45, 212, 191; }
+.callout[data-callout="synapse"] { --callout-color: 167, 139, 250; }
+.dataview.inline-field-key { color: var(--text-muted); font-size: 0.85em; }
+.dataview.inline-field-value { font-size: 0.85em; }
+"""
+
+
+def _hex_to_int(color: str) -> int:
+    return int(color.lstrip("#"), 16)
+
+
+def bootstrap_vault(root: Path) -> list[str]:
+    """Create folders and starter files that do not exist yet. Returns created relative paths."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    created: list[str] = []
+    for folder in VAULT_FOLDERS:
+        path = root / folder
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+            created.append(folder + "/")
+
+    relations = "\n".join(
+        f"- `{r.key}` — {r.label} ({r.category}{', needs a source' if r.requires_source else ''})"
+        for r in RELATION_TYPES.values() if r.key != "links_to"
+    )
+    statuses = "\n".join(f"- `{k}` — {v}" for k, v in VERIFICATION_STATUSES.items())
+    files = {
+        "00 - Command Center/SYNAPSE Home.md": HOME_NOTE,
+        "00 - Command Center/Reflection Log.md": REFLECTION_LOG,
+        "13 - Review Queue/Review Queue.md": REVIEW_QUEUE,
+        "99 - System/About this vault.md": ABOUT_NOTE_TEMPLATE.format(relations=relations, statuses=statuses),
+        "99 - System/Domains.md": DOMAINS_NOTE,
+        "07 - Personal/Profile.md": PROFILE_NOTE,
+    }
+    for name, text in TEMPLATES.items():
+        files[f"11 - Templates/{name}"] = text
+    for rel, text in files.items():
+        path = root / rel
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            created.append(rel)
+
+    obsidian = root / ".obsidian"
+    obsidian.mkdir(exist_ok=True)
+    defaults = {
+        "app.json": {
+            "attachmentFolderPath": "12 - Attachments",
+            "newFileLocation": "folder",
+            "newFileFolderPath": "01 - Knowledge",
+            "alwaysUpdateLinks": True,
+            "useMarkdownLinks": False,
+        },
+        "templates.json": {"folder": "11 - Templates"},
+        "appearance.json": {"enabledCssSnippets": ["synapse"]},
+        "graph.json": {
+            "colorGroups": [
+                {"query": f"tag:#domain/{g.key}", "color": {"a": 1, "rgb": _hex_to_int(g.color)}}
+                for g in GROUPS.values() if g.key != "uncategorized"
+            ],
+            "showTags": False,
+            "hideUnresolved": False,
+        },
+    }
+    for name, payload in defaults.items():
+        path = obsidian / name
+        if not path.exists():
+            path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            created.append(f".obsidian/{name}")
+    snippets = obsidian / "snippets"
+    snippets.mkdir(exist_ok=True)
+    css = snippets / "synapse.css"
+    if not css.exists():
+        css.write_text(CSS_SNIPPET, encoding="utf-8")
+        created.append(".obsidian/snippets/synapse.css")
+    marker = root / "99 - System" / "vault.json"
+    if not marker.exists():
+        marker.write_text(json.dumps({"synapse_vault": True, "vault_id": new_id("vlt"), "created": iso(),
+                                      "format_version": 1}, indent=2), encoding="utf-8")
+        created.append("99 - System/vault.json")
+    return created
