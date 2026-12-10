@@ -4,6 +4,8 @@
 - [Approved preferences](user-preferences.md)
 - [Improvement backlog](improvements.md)
 
+- [Executive context](executive-context.md)
+
 ## Notes
 - [SYNAPSE architecture and subsystem inventory](notes/architecture/system-map.md)
 - [Future native scientific orchestration](notes/architecture/native-command.md)
@@ -18,3 +20,4 @@
 - [COMMAND integration and verification report](notes/report/integration-validation.md)
 - [Baseline audit retrospective](notes/retrospective/baseline-audit.md)
 - [COMMAND integration handoff](notes/session/command-integration.md)
+- [COMMAND upstream update and boardroom adoption](notes/session/command-upstream-update.md)

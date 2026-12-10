@@ -13,9 +13,13 @@ answers can be traced to evidence and whose data remains portable and recoverabl
 - **Active work:** [V0.2 roadmap and release gates](notes/task/v0-2-roadmap.md)
 - **Architecture:** [system and ownership map](notes/architecture/system-map.md)
 - **Validation:** [commands, runs and limitations](notes/testing/baseline-validation.md)
-- **Next session:** [COMMAND integration handoff](notes/session/command-integration.md)
+- **Next session:** [Latest COMMAND handoff](notes/session/command-upstream-update.md)
 
 ## Operating COMMAND
+
+The current portable bundle is COMMAND `918a287`. Start with
+[approved executive context](executive-context.md) on consequential work and review due decisions
+using `decisions --state due`.
 
 Both harnesses use this same index. The checkout contains a project-scoped bundle at
 `.agents/skills/command` for Codex and `.claude/skills/command` for Claude Code. Use

@@ -52,6 +52,9 @@ Paths and tests refer to `develop` at `c602b36`. See [audit](../report/v0-1-audi
 | QA Engineer | Test matrix, regression evidence and release gates |
 | Performance Engineer | CPU, GPU, memory, latency and throughput measurements |
 | Knowledge Manager | Project history, evidence traceability and handoffs |
+| Independent Critic | Challenge assumptions and ask for evidence that could change a boardroom recommendation |
+| Research Methods Specialist | Review study controls, statistical assumptions and reproducibility |
+| Data Steward | Review provenance, rights, quality and the data lifecycle |
 
 Roles are scoped assignments. COMMAND selects the smallest set that can verify the active task,
 assigns a single writer per path, and records native dispatch or sequential self-review in the handoff.

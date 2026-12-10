@@ -16,6 +16,8 @@ Use the following actions after the host's skill invocation or ask for the equiv
 | handoff | Record requested work, changes, checks, decisions and outstanding work |
 | retrospective | Capture friction, cause, resolution, recurrence, candidate improvement and test |
 | roadmap | Prioritize outcomes by value, risk and dependencies with acceptance criteria |
+| boardroom | Frame a major decision, gather separate specialist assessments, challenge them with a critic, and present the recommendation, dissent, and approval question |
+| decisions | Recall approved decisions, inspect proposals on request, and surface due follow-ups |
 | eco / standard / full | Select ECO, STANDARD or COMMAND for subsequent work |
 
 Initialize the project index and overview and record the baseline revision and test entry points. Track local Markdown tasks by default. During implementation update task state, verify the normal user entry points and failure behavior, and review before integration. For release preparation capture build, test, documentation, security and rollback evidence. Use retrospective notes and a prioritized improvement backlog for debt. Use GitHub Issues and PRs only with authorization.
