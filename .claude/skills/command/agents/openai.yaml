@@ -1,0 +1,5 @@
+interface:
+  display_name: "COMMAND — Chief of Staff"
+  short_description: "Coordinate projects, preserve context, and verify delivery"
+policy:
+  allow_implicit_invocation: false

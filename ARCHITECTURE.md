@@ -1,8 +1,11 @@
 # Architecture
 
 SYNAPSE is one local Python program plus a web app it serves. It has no cloud component, no database server and
-no containers. The **Obsidian vault is the source of truth**: everything else (the SQLite database, the search
-vectors, the graph) is derived from it and can be rebuilt with `synapse rebuild`.
+no containers. The **Obsidian vault is the source of truth for notes**. The `synapse rebuild` command
+refreshes vault-derived indexes, including graph links and search data. The home directory also
+holds durable runtime records, including conversations, queue state and the separate book catalog.
+See the [COMMAND subsystem map](.command/notes/architecture/system-map.md) for current ownership
+and acceptance tests.
 
 ```
   iPhone (Safari, installed web app)           Desktop browser                 Claude Desktop / Claude Code
@@ -31,7 +34,9 @@ vectors, the graph) is derived from it and can be rebuilt with `synapse rebuild`
 - **`synapse start`** runs the web server. In the same process run:
   - the vault watcher thread;
   - a small job pool for uploads, backups, rebuilds and queued phone questions;
-  - the scheduler for automatic backups.
+  - the scheduler for automatic backups;
+  - NOCTURNE's local interactive, background, deep and document-ingestion queues. The library can
+    read PDF batches in a separate process and stores page-level FTS5 in `home/library/library.db`.
 - **`synapse mcp`** runs when Claude Desktop or Claude Code starts it.
   - It uses the same vault and database.
   - A process lock file (`proclock.py`) tells each process whether the other is alive.
@@ -100,7 +105,7 @@ used, the provider (and the providers skipped, with reasons), the cost, and what
 - **Fusion:** results are combined with reciprocal rank fusion, then expanded along graph links.
 - **Embedders,** in order of preference:
   1. Ollama (for example `nomic-embed-text`).
-  2. model2vec, installed by default.
+  2. model2vec, available with the optional `embeddings` extra.
   3. A built-in hashing embedder that needs no download.
 
 ## Knowledge (`knowledge/`)

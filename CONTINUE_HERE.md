@@ -20,6 +20,10 @@ smoke test **16/16**; ruff and the type check clean.
 **Still unknown, because the build environment cannot try them:** Windows; a real iPhone over Tailscale; a real
 language model (Ollama or Claude); real voice, OCR and journal PDFs. See the hardware section of the checklist.
 
+## Shared development memory
+
+Use [COMMAND](.command/index.md) for current scope, architecture, review decisions and session handoffs.
+
 ## Codex baseline
 
 The [baseline audit](docs/CODEX_BASELINE_AUDIT.md) validates `develop` through `c602b36`, including the

@@ -32,3 +32,8 @@ playwright-report/
 Thumbs.db
 .idea/
 .vscode/
+
+# COMMAND local editor state and transient writer lock
+/.command/.obsidian/
+/.command/.trash/
+/.command/.write-lock/

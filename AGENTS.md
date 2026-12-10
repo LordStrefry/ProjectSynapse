@@ -1,5 +1,10 @@
 # Working on SYNAPSE
 
+Use COMMAND for development planning, review, and significant session handoffs. Start at
+[the shared project index](.command/index.md). Default to ECO or STANDARD. Use the existing
+[handoff template](.agents/skills/command/templates/session.md) and refresh the index before ending
+a significant session. Keep runtime data and personal records out of development memory.
+
 - Read [CONTINUE_HERE.md](CONTINUE_HERE.md) and the
   [Codex baseline audit](docs/CODEX_BASELINE_AUDIT.md) before choosing a task.
   Use current Git history to resolve discrepancies in status documents.
