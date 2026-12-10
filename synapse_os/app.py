@@ -142,6 +142,12 @@ class Synapse:
         return ProjectService(self)
 
     @cached_property
+    def analysis(self):
+        from .analysis.service import AnalysisService
+
+        return AnalysisService(self)
+
+    @cached_property
     def voice(self):
         from .voice import VoiceService
 

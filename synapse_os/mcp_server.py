@@ -57,11 +57,20 @@ Workflow for a substantive question:
    typed relationships (do not turn an association into causation), and open questions. Do not save small talk,
    speculation as fact, or anything the user asked to keep private.
 
+For epidemiological or statistical arithmetic (risk, odds and rate ratios, attributable fractions, Mantel-Haenszel,
+diagnostic accuracy, SMR, standardization, sample size, vaccine effectiveness, herd immunity, growth and doubling
+time, SIR/SEIR epidemics), call `calculate` instead of computing by hand, and quote its results exactly as given.
+`list_calculators` lists the calculators and their inputs; `save_analysis` keeps a calculation in the vault.
+
 Other tools: `search_knowledge`, `read_note`, `explore_connections`, `find_connection_path`, `list_projects`,
 `project_overview`, `update_project`, `learning_status`, `remember` (only when the user explicitly asks you to
 remember something about them), `synapse_status`.
 
 {UNTRUSTED_RULE}"""
+
+
+CALC_FOOTER = ("These numbers come from SYNAPSE's deterministic calculator, not from a model. Quote them exactly as "
+               "given (do not recompute or re-round them), and pass on the warnings that apply.")
 
 
 class ToolError(ValueError):
@@ -245,6 +254,12 @@ class SynapseTools:
                     continue
                 out.append(f"- {(h.get('created') or '')[:10]} “{h.get('conversation_title')}” ({h['role']}): "
                            f"{truncate(re.sub(r'<[^>]+>', '', h['snippet']), 300)}")
+        from .analysis.match import match
+
+        calculators = match(question)
+        if calculators:
+            out.append("## Calculators that fit this question\nUse `calculate` for these numbers rather than computing "
+                       "them by hand:\n" + "\n".join(f"- {c.key}: {c.title}" for c in calculators))
         if not out:
             return "Nothing in the vault relates to this question yet."
         return "\n".join(out)
@@ -387,6 +402,75 @@ class SynapseTools:
             f"{'on' if self.allow_research else 'off'} (free public sources only).",
             "Cost: SYNAPSE makes no paid API calls; this conversation uses your own Claude plan.",
         ])
+
+    # ------------------------------------------------------------------ calculators (deterministic, no AI)
+    def calculators(self, calculator: str | None = None) -> str:
+        from .analysis import CALCULATORS, get
+
+        if calculator:
+            try:
+                c = get(calculator)
+            except LookupError as exc:
+                raise ToolError(str(exc).strip("'\"")) from None
+            lines = [f"{c.key}: {c.title}. {c.summary}", "Inputs (* = required):"]
+            for p in c.params:
+                bits = [p.kind]
+                if p.choices:
+                    bits.append("one of " + "|".join(p.choices))
+                if p.designs:
+                    bits.append("for design " + ", ".join(p.designs))
+                if p.default is not None:
+                    bits.append(f"default {p.default}")
+                lines.append(f"- {p.name}{'*' if p.required else ''} ({'; '.join(bits)}): {p.label}"
+                             + (f". {p.help}" if p.help else ""))
+            return "\n".join(lines)
+        lines = ["SYNAPSE's deterministic calculators: results come from documented formulas, never from a model. "
+                 "Call list_calculators with a name for the details of its inputs; * marks a required input."]
+        for c in CALCULATORS.values():
+            names = []
+            for p in c.params:
+                name = p.name + ("*" if p.required else "")
+                if p.kind == "choice":
+                    name += f" ({'|'.join(p.choices)})"
+                names.append(name)
+            lines.append(f"\n{c.key}: {c.title}. {c.summary}\n  inputs: {', '.join(names)}")
+        return "\n".join(lines)
+
+    def _compute(self, calculator: str, inputs: dict | None):
+        from .analysis import AnalysisError
+
+        try:
+            return self.app.analysis.compute(calculator, inputs or {})
+        except LookupError as exc:
+            raise ToolError(str(exc).strip("'\"")) from None
+        except AnalysisError as exc:
+            raise ToolError(f"Cannot calculate: {exc}. Call list_calculators with “{calculator}” for its inputs.") from None
+
+    def calculate(self, calculator: str, inputs: dict | None = None, *, code: str | None = None) -> str:
+        code = (code or "").strip().lower() or None
+        if code not in (None, "python", "r", "both"):
+            raise ToolError("code must be python, r or both.")
+        calc = self._compute(calculator, inputs)
+        parts = [calc.report()]
+        if code in ("python", "both"):
+            parts.append("Reproducible Python (standard library, SciPy for exact results):\n```python\n"
+                         f"{calc.python.rstrip()}\n```")
+        if code in ("r", "both"):
+            parts.append(f"Reproducible R (base R):\n```r\n{calc.r.rstrip()}\n```")
+        parts.append(CALC_FOOTER)
+        return "\n\n".join(parts)
+
+    def save_analysis(self, calculator: str, inputs: dict | None = None, *, title: str | None = None,
+                      question: str | None = None, project: str | None = None) -> str:
+        self._check_writes()
+        calc = self._compute(calculator, inputs)
+        self._project(project)
+        try:
+            saved = self.app.analysis.save(calc, title=title, question=question, project=project, actor="mcp:claude")
+        except (LookupError, ValueError) as exc:
+            raise ToolError(str(exc).strip("'\"")) from None
+        return (f"{calc.report()}\n\nSaved to the vault as “{saved['title']}” ({saved['path']}), with the inputs, "
+                f"method, assumptions and reproducible Python and R code.\n\n{CALC_FOOTER}")
 
     # ------------------------------------------------------------------ writing (additive only)
     def _source_for(self, key: str, conv_link: str, cache: dict[str, dict]) -> dict | None:
@@ -702,6 +786,29 @@ def build_server(app, *, tools: SynapseTools | None = None):
     def learning_status(note: str | None = None) -> str:
         """Flashcards due, mastery indicators (from quizzes and self-assessment only) and suggested study topics."""
         return safe(t.learning_status, note)
+
+    @server.tool(annotations=read)
+    def list_calculators(calculator: str | None = None) -> str:
+        """SYNAPSE's deterministic epidemiology and biostatistics calculators and their inputs. Name one
+        (e.g. two_by_two) for the details of each input."""
+        return safe(t.calculators, calculator)
+
+    @server.tool(annotations=read)
+    def calculate(calculator: str, inputs: dict[str, Any], code: str | None = None) -> str:
+        """Run a deterministic calculator (no AI): risk/odds/rate ratios with exact and approximate intervals and
+        tests, Mantel-Haenszel, diagnostic accuracy, SMR, direct standardization, sample size, vaccine
+        effectiveness, herd immunity, growth/doubling time and SIR/SEIR models. inputs maps input names to values,
+        e.g. calculator="two_by_two", inputs={"a": 30, "b": 70, "c": 15, "d": 85, "design": "cohort"}.
+        code: python, r or both to include the code that reproduces the numbers."""
+        return safe(t.calculate, calculator, inputs, code=code)
+
+    @server.tool(annotations=add)
+    def save_analysis(calculator: str, inputs: dict[str, Any], title: str | None = None, question: str | None = None,
+                      project: str | None = None) -> str:
+        """Recompute a calculation and keep it in the vault as an analysis note (inputs, results, method,
+        assumptions, references and reproducible Python and R code). Same calculator and inputs as `calculate`;
+        question is what the analysis answers; project attaches it to a project."""
+        return safe(t.save_analysis, calculator, inputs, title=title, question=question, project=project)
 
     @server.tool(annotations=read)
     def synapse_status() -> str:

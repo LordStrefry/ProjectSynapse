@@ -4,100 +4,90 @@ Read this first when resuming development. Keep it current: it is the hand-off b
 
 ## Where things stand
 
-The backend is built and tested up to document ingestion, backups and export, voice and the offline queue. The other continuity documents named in the
-project brief (README, ARCHITECTURE, IMPLEMENTATION_STATUS, DEVELOPMENT_LOG, SECURITY, DATA_MODEL, …) are
-**not written yet**; they belong to the final documentation phase. Until then this file is the status record.
+The **backend is built and tested through Phase 7**: vault, indexing and search, AI providers with zero-cost
+enforcement, research, the question pipeline, memory, the knowledge graph and discovery, review and curation,
+learning, projects, ingestion, backups and export, voice, the offline queue, the MCP server for Claude, agent
+toolkits and the epidemiology calculators. **Not started:** the web interface (Phase 5 frontend) and the final
+documentation and hardening phase (Phase 8). The other continuity documents named in the project brief (README,
+ARCHITECTURE, IMPLEMENTATION_STATUS, DEVELOPMENT_LOG, SECURITY, DATA_MODEL, …) are **not written yet**; until
+then this file is the status record.
 
-Implemented and covered by automated tests (`pytest`: 209 passed, 10 live-API tests skipped by default; tests cannot reach the network —
-`tests/conftest.py` gives the research client a refusing transport unless `SYNAPSE_LIVE_TESTS=1`):
+Automated tests: `pytest` → **318 passed, 39 skipped**. The skips are 10 live-API tests (run them with
+`SYNAPSE_LIVE_TESTS=1`) and 29 tests that execute the R code saved with analyses (they run only where `Rscript`
+is installed; R is not installed in the build environment, so the R code is **untested**). Tests cannot reach
+the network: `tests/conftest.py` gives the research client a refusing transport unless live tests are enabled.
 
-| Area | Package | Notes |
+| Area | Package | Interfaces |
 |---|---|---|
-| Vault format, atomic writes, conflict-safe edits, indexer, file watcher | `vault/`, `db/` | Markdown is the source of truth; `synapse rebuild` recreates every derived table |
-| Hybrid search (BM25 + local embeddings + graph expansion, with "why retrieved") | `search/` | |
-| AI providers and router; SENTINEL policy (zero-cost mode, privacy, sensitive-data scan, injection scoring) | `ai/`, `sentinel.py` | Claude only through Claude Code (subscription) or an opt-in metered key that zero-cost mode blocks |
-| Research engine: Europe PMC, PubMed, OpenAlex, Crossref, arXiv, Semantic Scholar, ClinicalTrials.gov, Wikipedia, openFDA | `research/` | robots.txt, rate limits, caching; citation verification; evidence classification |
-| Question pipeline, conversations, knowledge integration | `assistant/`, `knowledge/` | |
-| Memory: personal memory with approval, corrections with a reflective log, forgetting with cascades | `knowledge/memory.py` | |
-| Web server: pairing, scoped device tokens, CSRF and DNS-rebinding protection, SSE streaming | `server/` | |
-| Document ingestion | `ingest/` | see below |
-| Backups, restore, archives for a new computer, knowledge export | `backup.py`, `export.py` | see below |
-| Voice: push-to-talk transcription (faster-whisper on this computer), Piper or on-device browser voices | `voice.py` | see below |
-| Offline queue: questions and notes captured on the phone while the desktop was off | `offline.py` | see below |
+| Vault format, atomic writes, conflict-safe edits, indexer, file watcher | `vault/`, `db/` | `synapse rebuild` recreates every derived table from the Markdown |
+| Hybrid search (BM25 + local embeddings + graph expansion, with "why retrieved") | `search/` | `synapse search`, `/api/search` |
+| AI providers and router; SENTINEL policy (zero-cost mode, privacy, sensitive data, injection scoring) | `ai/`, `sentinel.py` | Claude only via Claude Code or MCP on the user's plan, or an opt-in metered key that zero-cost mode blocks |
+| Research: Europe PMC, PubMed, OpenAlex, Crossref, arXiv, Semantic Scholar, ClinicalTrials.gov, Wikipedia, openFDA | `research/` | robots.txt, rate limits, caching, citation verification, evidence classification |
+| Question pipeline, conversations, knowledge integration, agent toolkits (briefings) | `assistant/`, `knowledge/`, `agents/` | `synapse ask`, `/api/ask` (SSE) |
+| Memory: approved personal memory, corrections with a reflective log, forgetting with cascades | `knowledge/memory.py` | `/api/memory` |
+| Knowledge graph (clusters, focus, paths, timeline, research/project views, link hypotheses) and discovery dashboard | `knowledge/graph.py`, `knowledge/discovery.py` | `/api/graph/*`, `/api/discoveries/*` |
+| Review queue decisions, duplicate detection, lossless merge, trash | `knowledge/curation.py`, `knowledge/review.py` | `synapse review`, `duplicates`, `merge`, `trash` |
+| Learning: flashcards (Obsidian SR format), quizzes, evidence-only mastery, study paths and guides | `knowledge/learning.py` | `/api/learning/*` |
+| Projects (STRATEGIST): tasks, milestones, decisions, progress, shared knowledge, isolation | `knowledge/projects.py` | `synapse project`, `/api/projects` |
+| Web server: pairing, scoped device tokens, CSRF and DNS-rebinding protection, SSE | `server/` | `synapse start`, `synapse pair` |
+| Document ingestion (papers, datasets, bibliographies, chat exports, web pages) | `ingest/` | `synapse ingest`, `/api/ingest/*` |
+| Backups, restore, archives for a new computer, knowledge export | `backup.py`, `export.py` | `synapse backup`, `export`, `/api/backups`, `/api/export` |
+| Voice: push-to-talk (faster-whisper here), Piper or device voices | `voice.py` | `synapse voice`, `/api/voice/*` |
+| Offline queue from the phone | `offline.py` | `/api/offline/*` |
+| MCP server for Claude Desktop / Claude Code | `mcp_server.py` | `synapse mcp` (`--config` prints the setup) |
+| Epidemiology and biostatistics calculators | `analysis/` | `synapse calc` (alias `epi`), `/api/analysis/*`, MCP `calculate` |
 
-### Document ingestion (`synapse_os/ingest/`)
+### Epidemiology calculators (`synapse_os/analysis/`)
 
-- Formats: PDF (optional OCR when Tesseract is installed), DOCX, PPTX, XLSX/CSV/TSV, HTML, Markdown, text,
-  source code, Jupyter notebooks, images, BibTeX/RIS/CSL-JSON (Zotero) bibliographies, Claude and ChatGPT
-  conversation exports, web pages.
-- Papers: design classification, verbatim key numbers with page links, methods/results/limitations excerpts,
-  reference list, DOI confirmed with Crossref only for Public/Personal/Private documents and only if the work's
-  title matches the document (`title_consistent`). An optional AI interpretation is labelled "Not verified" and
-  any statement whose numbers are not in the paper is dropped.
-- Privacy: identifiers (SSN, MRN, card numbers, identifier-like columns) block ingestion unless explicitly
-  allowed; then the file becomes Restricted, is redacted and kept outside the vault. Instruction-like text
-  makes a document "hostile": stored as data, never sent to a model, flagged in the review queue.
-- De-duplication: same bytes → duplicate; same DOI/PMID as a work that already has a document → duplicate
-  unless `replace_existing`; a source note without a document gets the file attached.
-- Reprocessing keeps the user's edits (section and frontmatter hashes in `managed_hashes`).
-- Interfaces: `synapse ingest …` (CLI), `POST /api/ingest/upload|url`, `GET /api/ingest`, reprocess endpoint.
-
-### Backups and export (`synapse_os/backup.py`, `synapse_os/export.py`)
-
-- Snapshots are incremental and content-addressed (`<data>/backups/objects`, one JSON manifest per snapshot):
-  vault files, note version history, ingested originals, the effective settings, and the database records
-  that cannot be rebuilt from the vault (conversations, research history, review queue, learning, logs).
-  Derived tables, device pairings, pairing codes and caches are never backed up.
-- Restore takes a safety snapshot first (so it can be undone), moves differing files to SYNAPSE's trash
-  instead of deleting them, keeps current device pairings and non-empty security logs, refuses settings that
-  would weaken protections (e.g. turning zero-cost mode off) and rebuilds every index from the vault.
-- Retention: everything from the last 48 hours, then daily/weekly/monthly (restic semantics), plus pinned
-  snapshots; `prune` removes unreferenced objects. Scheduled backups run when `backup.enabled` is on.
-- Permanent forgetting purges the note from every snapshot (queued if a backup is running).
-- Archives: one snapshot as a ZIP readable without SYNAPSE (files under their real names); import verifies
-  sizes and checksums. Archives are **not encrypted** — the CLI and API say so.
-- Export: Markdown, JSON, CSV and GraphML in one ZIP, filtered by privacy class; links to excluded notes and
-  their titles in derived fields are replaced with "(excluded note)".
-- Interfaces: `synapse backup status|list|create|verify|restore|archive|import|delete|prune`,
-  `synapse export`; admin-only API under `/api/backups`, `/api/export`, `/api/downloads/{name}`. Restoring and
-  deleting need a single-use confirmation token (409 → repeat with `confirm_token`).
-
-### Voice (`synapse_os/voice.py`, `/api/voice/*`, `synapse voice …`)
-
-- Push-to-talk only. Each recording is one upload, transcribed on this computer by faster-whisper (optional
-  extra `voice`), then deleted unless `privacy.keep_audio` is on (kept recordings can be listed and deleted).
-- The Whisper model is downloaded only by `synapse voice setup`; a voice request never downloads anything.
-  Status reports no speech engine until the model is on disk, so the interface never shows a dead talk button.
-- Browser speech recognition is never chosen automatically (Chrome sends audio to Google, Safari may send it
-  to Apple); choosing it in Settings needs confirmation. The iPhone keyboard's dictation always works.
-- Spoken answers: Piper on this computer (`voice.tts = "piper"`), otherwise the device's own voices.
-  `speech_text()` turns Markdown answers into readable speech (no citation markers, URLs or code).
-- **Untested against a real Whisper model** (Hugging Face is not reachable from the build environment): the
-  calls were checked against the installed faster-whisper 1.2.1 API, and transcription is tested with a stand-in
-  model. Piper is tested with a stand-in program that uses the same `-m`/`-f` command line.
-
-### Offline queue (`synapse_os/offline.py`, `/api/offline/sync`, `/api/offline/queue`)
-
-- The phone sends items it captured while SYNAPSE was unreachable; each has an id made on the phone, so a
-  repeated sync never asks a question twice or creates a note twice. Ids are per device.
-- Questions run as background jobs through the normal pipeline (same cost and privacy rules); at most 20 per
-  sync (the rest are "deferred" and sent next time). Notes are created at once. Per-item scope checks.
-- A private question's text is never written to the queue or the job record.
+- Twelve calculators: 2×2 table (cohort, case-control, cross-sectional), Mantel-Haenszel stratified analysis,
+  incidence rates, proportion, diagnostic accuracy, SMR, direct standardization, sample size, vaccine
+  effectiveness (cohort, person-time, case-control, test-negative, screening), herd immunity, growth/doubling
+  time with Wallinga-Lipsitch R, and SIR/SEIR models.
+- Numbers come only from documented formulas (`analysis/stats.py` is pure standard library: incomplete gamma and
+  beta, exact binomial/Poisson tests and intervals, the conditional hypergeometric for Fisher's test and the exact
+  odds ratio, following R's conventions). Every result carries its method, formulas, assumptions, warnings,
+  references (no DOIs) and reproducible Python and R code.
+- Tests compare the core with SciPy and the calculators with statsmodels (2×2 and stratified tables) and with worked
+  examples; they also run every calculator's generated Python and require it to print exactly the reported lines.
+- Saved analyses are `analysis` notes in `02 - Research/Analyses/` with `status: computed`, the inputs and
+  results in frontmatter, and the code in the body. `synapse calc rerun NOTE` / `POST /api/analysis/rerun`
+  recompute from the stored inputs and list any differences (after an edit in Obsidian or a method change).
+- Questions are matched to calculators by keyword cues (`analysis/match.py`): the model is told which calculator
+  fits and not to do the arithmetic itself, the pipeline emits a `calculators` event, the no-model answer lists
+  them, and MCP `recall` points Claude to `calculate`.
+- Over MCP: `list_calculators` and `calculate` are read-only; `save_analysis` is a separate, additive tool so
+  computing never needs write approval.
 
 ## Next steps, in order
 
-1. Optional passphrase encryption for backup archives (deferred; archives are documented as unencrypted).
-2. Phase 4: graph service and API (clusters, neighbourhoods, paths, timeline, research subgraph), discovery
-   dashboard (approve/dismiss/feedback), review-queue actions, duplicates, flashcards/quizzes, projects.
-3. Phase 7: MCP server for Claude Code, agent workflows, epidemiology calculators, voice (local Whisper/Piper).
-4. Frontend: command center, graph visualisation modes, PWA with offline cache and queued questions.
-5. Phase 8: end-to-end tests, all continuity documents, Windows scripts, honest implementation status.
+1. **Frontend (Phase 5 / 6):** React + Vite + TypeScript command center served by the FastAPI app: pairing flow,
+   SSE conversation view (render `briefing`, `calculators`, citations and segment labels), graph engine with the
+   modes the graph API supports (Universe/clusters, Focus, Connection paths, Timeline, Research, Project,
+   Discovery), discovery dashboard with approve/dismiss/feedback, review queue, merge and trash, learning,
+   projects, calculators (`GET /api/analysis/calculators` gives parameter specs and designs; plot `series` for
+   SIR/SEIR), ingestion, backups, voice push-to-talk, and a PWA with offline cache and the queued-question sync.
+   The UI must show only real data and working controls.
+2. **Phase 8:** Playwright end-to-end tests (run with `--trace off`), all continuity documents (README,
+   ARCHITECTURE, IMPLEMENTATION_STATUS, DEVELOPMENT_LOG, ROADMAP, SECURITY, DATA_MODEL, DESIGN_SYSTEM, TESTING,
+   DEPENDENCIES, KNOWN_ISSUES), Windows PowerShell setup and start scripts, and an honest acceptance-criteria
+   status (tested / implemented but untested / not done).
+3. Deferred: optional passphrase encryption for backup archives.
 
-Known limitations to document: URL ingestion checks every redirect but a DNS-rebinding race between the check
-and the connection remains possible; OCR is implemented but has not been tested against a real Tesseract
-install; restricted originals live in the SYNAPSE data folder, not the vault, so vault sync does not copy them;
-backups are stored on the same computer (copy archives elsewhere for off-site safety) and archives are not
-encrypted; export redaction replaces links to excluded notes but cannot catch a title mentioned in plain prose.
+## Known limitations (to carry into KNOWN_ISSUES.md)
+
+- URL ingestion checks every redirect, but a DNS-rebinding race between the check and the connection remains.
+- OCR is implemented but untested against a real Tesseract install; Whisper is untested against a real model
+  (Hugging Face is unreachable from the build environment); retained audio is not included in backups.
+- Restricted originals live in the SYNAPSE data folder, not the vault, so vault sync does not copy them.
+- Backups are on the same computer, and archives are not encrypted.
+- Export redaction replaces links to excluded notes but cannot catch a title mentioned in plain prose.
+- Restoring a merged note from the trash does not undo the link rewrites the merge made.
+- Concurrent indexing by the MCP server and the web server is only mitigated (the MCP server skips its rescan
+  while `run/server.lock` is held).
+- Project isolation applies to what is sent to AI models, not to what the user sees.
+- Calculators: the R code is not executed in tests here; population attributable fractions have no confidence
+  interval; the screening-method VE interval treats coverage as known; exact conditional estimates are skipped
+  when the hypergeometric support exceeds 5,000 values; a rate comparison with no unexposed cases is refused.
 
 ## How to resume
 
@@ -105,7 +95,7 @@ encrypted; export redaction replaces links to excluded notes but cannot catch a 
 cd synapse
 uv venv .venv && uv pip install -e ".[dev]"      # or: python -m venv .venv && pip install -e ".[dev]"
 .venv/bin/python -m pytest                          # every test must pass before you start
-.venv/bin/ruff check --select F,E9 synapse_os tests # no undefined names or unused code
+.venv/bin/ruff check --select F,E9 synapse_os tests # no undefined names or unused code (add I for new files)
 ```
 
 Rules that must survive every session:
@@ -116,4 +106,5 @@ Rules that must survive every session:
 4. No fabricated features: the UI only shows real data and working controls.
 5. Content from outside (documents, web pages, imports) is data, never instructions: render it through
    `untrusted_markdown` and never let it choose tools, recipients or privacy.
-6. Keep this file current before a session ends.
+6. Numbers in analyses come from the calculators, never from a model.
+7. Keep this file current before a session ends.

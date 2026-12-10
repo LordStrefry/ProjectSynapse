@@ -102,8 +102,18 @@ def history_block(turns: list[dict], max_chars: int = 5000) -> str:
     return "\n\n".join(reversed(out))
 
 
+def calculators_block(calculators) -> str:
+    """The deterministic calculators that fit a question (see analysis/match.py), for the model to point to."""
+    lines = [f"- {c.title} (Calculators in the SYNAPSE app, or `synapse calc {c.key}`): {c.summary}"
+             for c in calculators]
+    return ("\n".join(lines) + "\nDo not compute effect estimates, confidence intervals, p-values or sample sizes "
+            "yourself. If the user gave the numbers, say which calculator to run and with which inputs; otherwise "
+            "explain the method and the inputs it needs.")
+
+
 def user_prompt(question: str, *, notes: str, sources: str, history: str, status_report: str | None = None,
-                missing: list[str] | None = None, briefing: tuple[str, str] | None = None) -> str:
+                missing: list[str] | None = None, briefing: tuple[str, str] | None = None,
+                calculators: str | None = None) -> str:
     sections = []
     if history:
         sections.append(f"CONVERSATION SO FAR (most recent last):\n{history}")
@@ -113,6 +123,9 @@ def user_prompt(question: str, *, notes: str, sources: str, history: str, status
         name, text = briefing
         sections.append(f"{name} BRIEFING (looked up by SYNAPSE in the user's vault; facts about the vault, not "
                         f"evidence about the world):\n{text}")
+    if calculators:
+        sections.append("SYNAPSE CALCULATORS THAT FIT THIS QUESTION (deterministic formulas with reproducible code; "
+                        f"you cannot run them yourself):\n{calculators}")
     sections.append("THE USER'S NOTES:\n" + (notes or "(nothing relevant found in the knowledge base)"))
     sections.append("RETRIEVED SOURCES:\n" + (sources or "(no external sources were consulted)"))
     if missing:

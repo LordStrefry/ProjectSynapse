@@ -17,6 +17,7 @@ NOTE_ID_PREFIXES = {
     "concept": "knw",
     "entity": "knw",
     "procedure": "prc",
+    "analysis": "anl",
     "question": "qst",
     "hypothesis": "hyp",
     "source": "src",

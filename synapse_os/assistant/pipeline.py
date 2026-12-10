@@ -124,6 +124,7 @@ class _Run:
         self.withheld_private = 0
         self.project: dict | None = None
         self.briefing: str | None = None
+        self.calculators: list[dict] = []
 
     # ------------------------------------------------------------------ events & tracing
     def emit(self, kind: str, data: dict) -> None:
@@ -470,6 +471,18 @@ class _Run:
             self.emit("briefing", {"agent": self.agent.key, "text": text})
         return text
 
+    def _calculators(self) -> list:
+        """Deterministic calculators that fit the question: suggested to the model and shown to the user."""
+        if self.agent.key == "sentinel":
+            return []
+        from ..analysis.match import match
+
+        found = match(self.q)
+        self.calculators = [{"key": c.key, "title": c.title, "summary": c.summary} for c in found]
+        if found:
+            self.emit("calculators", {"calculators": self.calculators})
+        return found
+
     def _synthesize(self) -> None:
         self.begin("synthesize")
         notes_text = prompts.notes_block(self.note_items, NOTE_BUDGET.get(self.mode.key, 6000))
@@ -484,12 +497,14 @@ class _Run:
             missing.append(f"No external research was done ({self.research_reason}).")
         status_report = self._status_report() if self.agent.key == "sentinel" else None
         self.briefing = self._agent_briefing()
+        calculators = self._calculators()
         system = prompts.system_prompt(self.agent, self.mode, self.level, has_sources=bool(self.entries),
                                        has_notes=bool(self.note_items))
         user = prompts.user_prompt(self.q, notes=notes_text, sources=sources_text,
                                    history=prompts.history_block(self.history),
                                    status_report=status_report, missing=missing,
-                                   briefing=(self.agent.name, self.briefing) if self.briefing else None)
+                                   briefing=(self.agent.name, self.briefing) if self.briefing else None,
+                                   calculators=prompts.calculators_block(calculators) if calculators else None)
         passages = [{"text": it["text"], "ref": f"[N{it['n']}]"} for it in self.note_items]
         passages += [{"text": f"{e['title']}. {e.get('abstract') or ''}", "ref": f"[{e['n']}]"} for e in self.entries]
         if status_report:
@@ -511,6 +526,11 @@ class _Run:
             # No language model: the agent's own findings are still worth showing, clearly labelled.
             self.raw_answer = (f"**{self.agent.name} briefing** (looked up by SYNAPSE in your vault; no AI involved):"
                                f"\n\n{self.briefing}\n\n{self.raw_answer}")
+        if self.calculators and result.provider == "extractive" and not status_report:
+            self.raw_answer = ("**Calculators for this question** (deterministic formulas with reproducible code; no AI "
+                               "involved):\n\n" + "\n".join(f"- {c['title']}: open Calculators in SYNAPSE, or run "
+                                                             f"`synapse calc {c['key']}`" for c in self.calculators)
+                               + f"\n\n{self.raw_answer}")
         if result.provider == "extractive":
             self.warn("No language model was available, so SYNAPSE quoted the most relevant passages instead of "
                       "writing an answer (extractive mode). Install Ollama or enable Claude Code for full answers.")
@@ -861,6 +881,7 @@ class _Run:
             "private": self.private,
             "project": {"id": self.project["id"], "title": self.project["title"]} if self.project else None,
             "briefing": self.briefing,
+            "calculators": self.calculators,
             "provider": attribution,
             "sources": self.meta["sources"],
             "notes_used": self.meta["notes_used"],
