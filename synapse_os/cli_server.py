@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import shutil
 import socket
 import subprocess
 import sys
@@ -31,7 +30,9 @@ def _is_loopback(host: str) -> bool:
 
 def tailscale_info() -> dict:
     """Best-effort: is Tailscale installed and what is this computer's tailnet name? (read-only)"""
-    exe = shutil.which("tailscale")
+    from .remote import find_tailscale
+
+    exe = find_tailscale()
     if not exe:
         return {"installed": False}
     try:
@@ -160,43 +161,78 @@ def cmd_devices(args) -> int:
 
 
 def cmd_remote(args) -> int:
-    """Explain and (optionally) configure private phone access through Tailscale Serve."""
+    """Check (and, if you ask, set up) access from your phone, tablet and other computers through Tailscale."""
+    from .remote import detect, enable_serve
+
     app = _app(args)
     port = app.config.server.port
-    ts = tailscale_info()
-    print("Phone access uses a private network so SYNAPSE is never exposed to the public internet.\n")
-    if not ts.get("installed"):
-        print("1. Install Tailscale (free personal plan) on this computer and on your iPhone, and sign in to the same "
-              "account on both.\n2. In the Tailscale admin console enable MagicDNS and HTTPS certificates.\n"
-              f"3. Run: tailscale serve --bg {port}\n4. Run `synapse remote --apply` to let SYNAPSE accept that "
-              "address, then `synapse pair` to pair the phone.")
+    status = detect(port)
+    if args.serve and status.running:
+        if not args.yes:
+            print(f"This runs `tailscale serve --bg {port}`: Tailscale will give this computer an HTTPS address that "
+                  "only devices in your tailnet can open, forwarded to SYNAPSE. It does not use Funnel, so nothing "
+                  "is published on the internet.")
+            if input("Continue? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Nothing changed.")
+                app.shutdown()
+                return 1
+        ok, output = enable_serve(port)
+        if output:
+            print(output)
+        print("Tailscale Serve is set up." if ok else "Tailscale Serve was not set up.")
+        status = detect(port)
+    elif args.serve:
+        print("Tailscale is not connected on this computer, so Serve cannot be set up yet.")
+    if args.json:
+        print(json.dumps(status.as_dict(), indent=2))
         app.shutdown()
         return 0
-    if not ts.get("running"):
-        print("Tailscale is installed but not connected. Start it and sign in, then run this command again.")
-        app.shutdown()
-        return 0
-    name = ts.get("dns_name")
-    print(f"Tailscale is connected. This computer's private name: {name or '(MagicDNS disabled)'}")
-    print("\nTo serve SYNAPSE over HTTPS inside your tailnet only, run (this changes Tailscale's configuration, so "
-          "SYNAPSE does not run it for you):\n")
-    print(f"    tailscale serve --bg {port}\n")
-    print("Do NOT use `tailscale funnel`: that would publish SYNAPSE on the public internet.\n")
-    if name:
-        url = f"https://{name}"
+    print("SYNAPSE stays on 127.0.0.1. Your other devices reach it through Tailscale, a private network: nothing "
+          "is exposed to the public internet.\n")
+    if status.installed:
+        state = "connected" if status.running else (status.state or "not connected")
+        print(f"Tailscale    : {state}" + (f" (version {status.version.split('-')[0]})" if status.version else ""))
+    else:
+        print("Tailscale    : not installed")
+    if status.running:
+        print(f"This computer: {status.dns_name or '(no private name: MagicDNS is off)'}")
+        https = {True: "enabled", False: "off", None: "unknown"}[status.https]
+        print(f"HTTPS        : {https}")
+        serve = status.serve
+        if serve.get("forwards_here"):
+            print(f"Serve        : {serve['url']} -> SYNAPSE on port {port}")
+        elif serve.get("configured"):
+            print(f"Serve        : forwards to {', '.join(serve.get('targets') or [])}, not to port {port}")
+        else:
+            print("Serve        : not set up")
+        others = [d for d in status.devices if not d.get("this")]
+        if others:
+            print("\nYour devices on Tailscale:")
+            for d in others[:20]:
+                print(f"  {'online ' if d['online'] else 'offline'}  {d['name']}" + (f" ({d['os']})" if d['os'] else ""))
+    problems = status.problems()
+    if problems:
+        print("\nTo do:")
+        for i, problem in enumerate(problems, 1):
+            print(f"  {i}. {problem['text']}\n     {problem['fix']}")
+    if status.url:
+        print(f"\nOn each device (phone, tablet, laptop): install Tailscale, sign in to the same account, then open\n"
+              f"\n    {status.url}\n\nand pair it with a code from Settings -> Devices (or `synapse pair`). On an "
+              "iPhone, use Safari's Share -> Add to Home Screen before entering the code.")
         if args.apply:
             cfg = app.config
-            if name not in cfg.server.allowed_hosts:
+            name = status.serve.get("hosts", [status.dns_name])[0] if status.serve.get("hosts") else status.dns_name
+            if name and name not in cfg.server.allowed_hosts:
                 cfg.server.allowed_hosts.append(name)
-            cfg.server.public_base_url = url
+            cfg.server.public_base_url = status.url
             app.save_config()
-            print(f"Saved: SYNAPSE accepts requests for {name} and pairing links use {url}.")
-            print("Restart `synapse start`, then run `synapse pair` and open the link on your iPhone. In Safari use "
-                  "Share -> Add to Home Screen to install the app.")
-        else:
-            print(f"Then run `synapse remote --apply` to allow {name} and use {url} in pairing links.")
+            print(f"\nSaved: pairing links always use {status.url}, even when Tailscale is not running.")
+        elif not app.config.server.public_base_url:
+            print("\nSYNAPSE recognises this address automatically while Tailscale runs; `synapse remote --apply` "
+                  "pins it in the settings instead.")
+    print("\nNever use `tailscale funnel` for SYNAPSE: that would publish it on the public internet.")
     app.shutdown()
-    return 0
+    return 0 if status.url and not any(p["severity"] == "critical" for p in problems) else 1
 
 
 def cmd_ask(args) -> int:
@@ -301,8 +337,12 @@ def register(sub) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_devices)
 
-    p = sub.add_parser("remote", help="set up private iPhone access through Tailscale")
-    p.add_argument("--apply", action="store_true", help="allow this computer's Tailscale name in SYNAPSE's settings")
+    p = sub.add_parser("remote", help="check or set up access from your phone, tablet and other computers (Tailscale)")
+    p.add_argument("--serve", action="store_true",
+                   help="run `tailscale serve --bg <port>`: an HTTPS address inside your tailnet only (asks first)")
+    p.add_argument("--yes", action="store_true", help="with --serve: do not ask for confirmation")
+    p.add_argument("--apply", action="store_true", help="pin this computer's Tailscale address in SYNAPSE's settings")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_remote)
 
     p = sub.add_parser("ask", help="ask a question from the terminal (same pipeline as the interface)")

@@ -99,22 +99,25 @@ reports a subscription sign-in. A daily call limit protects your plan's usage al
 **Paid Claude API.** SYNAPSE also has an optional provider for the Claude API with your own key, which is billed
 per use. It is off, and zero-cost mode blocks it even if you configure it. It is never switched on for you.
 
-## Use it on your iPhone
+## Use it on your iPhone, tablet and laptops
 
-The phone talks to SYNAPSE on your computer over [Tailscale](https://tailscale.com), a private network that is
-free for personal use. SYNAPSE is never put on the public internet.
+Your other devices talk to SYNAPSE on the host computer over [Tailscale](https://tailscale.com), a private
+network that is free for personal use. SYNAPSE is never put on the public internet. **[REMOTE_ACCESS.md](REMOTE_ACCESS.md)**
+has the full steps for each device and a troubleshooting table.
 
-1. **Install Tailscale** on the computer and on the iPhone, and sign in to the same account on both.
+1. **Install Tailscale** on the host and on each device, and sign in to the same account on all of them.
 2. **Turn on MagicDNS and HTTPS certificates** in the Tailscale admin console (DNS page).
-3. **Serve SYNAPSE inside your private network.** On the computer run `tailscale serve --bg 8765`, then
-   `.\synapse.cmd remote --apply`, and restart SYNAPSE.
-   - `synapse remote` checks each step and prints the computer's private address.
-   - Never use `tailscale funnel`: it would publish SYNAPSE on the internet.
-4. **Get a pairing code.** Run `.\synapse.cmd pair`, or use **Settings → Devices → Pair a phone or another
-   browser** in the app, which also shows a QR code.
-5. **Pair the iPhone.** Open the printed address in Safari and enter the code. The code is single-use and
-   expires after 10 minutes.
-6. **Install it as an app.** In Safari tap **Share → Add to Home Screen**.
+3. **Serve SYNAPSE inside your private network.** On the host run `.\synapse.cmd remote --serve`. It runs
+   `tailscale serve --bg 8765` after asking, then prints the private address, such as `https://desktop.tail1234.ts.net`.
+   - `.\synapse.cmd remote` checks each step and lists what is still to do. **Settings → Devices** shows the same.
+   - Never use `tailscale funnel`: it would publish SYNAPSE on the internet. SYNAPSE warns if Funnel is on.
+4. **Get a pairing code.** Use **Settings → Devices → Pair a phone, tablet or another computer**, which also shows
+   a QR code, or run `.\synapse.cmd pair`. The code is single-use and expires after 10 minutes.
+5. **Install, then pair.** iPhone: open the address in Safari, tap **Share → Add to Home Screen**, open SYNAPSE
+   from the home screen and enter the code there. Windows tablet or laptop: open the address in Edge or Chrome,
+   use the install button in the address bar, and enter the code in the installed app.
+
+The Tailscale setup has been tested with simulated Tailscale output only, not yet on a real tailnet.
 
 Three separate things are worth keeping apart:
 

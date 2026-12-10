@@ -30,6 +30,8 @@ class ServerConfig(BaseModel):
     # Extra Host header values accepted (e.g. "my-pc.tail1234.ts.net"). Protects against DNS rebinding.
     allowed_hosts: list[str] = Field(default_factory=list)
     public_base_url: str | None = None  # e.g. https://my-pc.tail1234.ts.net (shown in pairing UI)
+    # Accept requests for this computer's own Tailscale name (read from Tailscale, refreshed every 2 minutes).
+    trust_tailscale_name: bool = True
     open_browser: bool = True
     session_days: int = 90  # lifetime of device tokens before re-pairing is required
 

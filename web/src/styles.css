@@ -708,3 +708,13 @@ a.list-row:hover { background: rgba(148, 180, 220, 0.06); text-decoration: none;
 .batch details summary { cursor: pointer; color: var(--text-2, #a9b4c8); font-size: 0.9rem; }
 .batch-items { list-style: none; margin: 6px 0 0; padding: 0 0 0 4px; max-height: 260px; overflow: auto; font-size: 0.88rem; }
 .batch-items li { padding: 2px 0; overflow-wrap: anywhere; }
+
+/* Settings → Devices: access from other devices through Tailscale */
+.remote-access { margin: 6px 0 18px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: rgba(18, 27, 46, 0.45); }
+.remote-access h3 { margin-top: 0; }
+.remote-access .list-row { gap: 10px; align-items: center; }
+.remote-steps { margin: 10px 0 6px; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; }
+.remote-steps .muted { display: block; }
+.remote-access details { margin: 8px 0; }
+.remote-access .list.compact li { padding: 4px 0; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }

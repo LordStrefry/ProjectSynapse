@@ -57,6 +57,12 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
             app.curation.find_duplicates(flag=True)
             app.db.set_meta("discovery_epoch", epoch)
 
+    def remote():
+        # Read-only: `tailscale status` and `tailscale serve status`, so other devices' requests are recognised.
+        app.remote.refresh()
+
+    threading.Thread(target=app.remote._safe_refresh, name="synapse-remote-check", daemon=True).start()
+    threads.append(_loop("remote", 120.0, stop, remote))
     threads.append(_loop("embeddings", 5.0, stop, embed))
     threads.append(_loop("housekeeping", 3600.0, stop, housekeeping))
     threads.append(_loop("backups", 600.0, stop, backups))

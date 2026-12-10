@@ -19,7 +19,7 @@ from ...secrets import SecretNameError
 from ...settings import change_fingerprint, plan_changes, public_config
 from ...util import iso, utcnow
 from ..auth import Device
-from ..deps import core, require
+from ..deps import core, public_base, require
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -287,3 +287,21 @@ def hardware(app=Depends(core), dev: Device = Depends(require("admin"))):
 
     return _cached("hardware", 300.0, lambda: detect(app.paths.home, app.config.vault_path,
                                                       app.config.providers.ollama.base_url))
+
+
+def _remote_view(request: Request, app, status) -> dict:
+    base, how = public_base(request, app)
+    return {**status.as_dict(), "trust_tailscale_name": app.config.server.trust_tailscale_name,
+            "pinned_url": app.config.server.public_base_url,
+            "this_device": {"base_url": base, "access": how, "secure": base.startswith("https://") or how == "local"}}
+
+
+@router.get("/system/remote")
+def remote_access(request: Request, app=Depends(core), dev: Device = Depends(require("admin"))):
+    """Whether your other devices can reach SYNAPSE through Tailscale, and what to do if not (read-only)."""
+    return _remote_view(request, app, app.remote.get(max_age=60))
+
+
+@router.post("/system/remote/refresh")
+def remote_refresh(request: Request, app=Depends(core), dev: Device = Depends(require("admin"))):
+    return _remote_view(request, app, app.remote.refresh())

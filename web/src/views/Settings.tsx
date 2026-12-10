@@ -2,6 +2,7 @@ import qrcode from "qrcode-generator";
 import { useEffect, useState } from "react";
 import type { Device } from "../App";
 import { Icon } from "../components/Icon";
+import { InsecureContextWarning } from "../components/SecureContext";
 import { Card, Empty, Spinner, Status, Toggle, toast } from "../components/ui";
 import { del, errorText, patch, post, waitForJob } from "../lib/api";
 import { fmtBytes, fmtDateTime, fmtWhen, humanize } from "../lib/format";
@@ -112,6 +113,75 @@ function Qr({ text, size = 176 }: { text: string; size?: number }) {
   );
 }
 
+/** Whether the phone, tablet and other computers can reach SYNAPSE through Tailscale, read from Tailscale itself. */
+function RemoteAccess() {
+  const remote = useApi<any>("/api/system/remote");
+  const [busy, setBusy] = useState(false);
+  const r = remote.data;
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      await post("/api/system/remote/refresh", {});
+      remote.reload();
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const others = (r?.devices ?? []).filter((d: any) => !d.this);
+  const critical = (r?.problems ?? []).some((p: any) => p.severity === "critical");
+  return (
+    <div className="remote-access">
+      <h3>Reach SYNAPSE from your other devices</h3>
+      <InsecureContextWarning />
+      {remote.loading && !r && <Spinner />}
+      {remote.error && <p className="muted">Could not check Tailscale: {errorText(remote.error)}</p>}
+      {r && (
+        <>
+          <div className="list-row">
+            <Status level={critical ? "critical" : r.ok ? "good" : "warning"}>{critical ? "Exposed" : r.ok ? "Ready" : "Not ready"}</Status>
+            <span>{(r.problems ?? []).length === 0 ? r.summary : "Other devices cannot reach SYNAPSE yet. To do:"}</span>
+          </div>
+          {(r.problems ?? []).length > 0 && (
+            <ol className="remote-steps">
+              {r.problems.map((p: any) => (
+                <li key={p.key}>
+                  <strong>{p.text}</strong> <span className="muted">{p.fix}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {r.ok && (
+            <p className="muted">
+              On each device: install Tailscale, sign in to the same account, open <strong>{r.url}</strong>, then pair it below. On an iPhone, use Safari's
+              Share → Add to Home Screen before entering the code.
+            </p>
+          )}
+          {others.length > 0 && (
+            <details>
+              <summary>Your devices on Tailscale ({others.filter((d: any) => d.online).length} online)</summary>
+              <ul className="list compact">
+                {others.map((d: any) => (
+                  <li key={d.dns_name || d.name} className="list-row">
+                    <Status level={d.online ? "good" : "neutral"}>{d.online ? "Online" : "Offline"}</Status>
+                    <span>{d.name}</span>
+                    {d.os && <span className="muted">{d.os}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="row-actions">
+            <button className="btn btn-sm" onClick={refresh} disabled={busy}><Icon name="refresh" size={14} /> Check again</button>
+            <span className="muted small">Checked {r.checked ? fmtWhen(r.checked) : "just now"}. Nothing is exposed to the public internet unless Tailscale Funnel is on.</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Devices() {
   const list = useApi<any>("/api/devices");
   const [code, setCode] = useState<any>(null);
@@ -130,7 +200,7 @@ function Devices() {
       setBusy(false);
     }
   };
-  const local = code && /\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(code.base_url);
+  const local = code && code.access === "local";
 
   return (
     <Card title="Devices" id="devices">
@@ -160,7 +230,9 @@ function Devices() {
         ))}
       </ul>
 
-      <h3>Pair a phone or another browser</h3>
+      <RemoteAccess />
+
+      <h3>Pair a phone, tablet or another computer</h3>
       <div className="field-row">
         <label className="field"><span>Name</span><input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} /></label>
         <Toggle checked={allowAdmin} onChange={setAllowAdmin} label="Allow administration" hint="Devices, backups, exports and settings. Leave off for phones." />
@@ -173,11 +245,14 @@ function Devices() {
             <div className="pair-step">
               <div className="step-n">1</div>
               <Qr text={code.base_url} />
-              <p>On the phone, open <strong>{code.base_url}</strong> in Safari (scan this code with the Camera app).</p>
+              <p>On the device, open <strong>{code.base_url}</strong> (on an iPhone, scan this code with the Camera app; it opens in Safari).</p>
             </div>
             <div className="pair-step">
               <div className="step-n">2</div>
-              <p>Tap <em>Share</em> → <em>Add to Home Screen</em>, then open SYNAPSE from the home screen.</p>
+              <p>
+                Install it. iPhone: <em>Share</em> → <em>Add to Home Screen</em>. Windows tablet or laptop: the <em>Install</em> button in the address bar of
+                Edge or Chrome. Then open SYNAPSE from there.
+              </p>
             </div>
             <div className="pair-step">
               <div className="step-n">3</div>
@@ -194,9 +269,15 @@ function Devices() {
             <div className="callout-box warn">
               <Icon name="alert" />
               <div>
-                This address only works on this computer. To reach SYNAPSE from your phone, run <code>synapse remote</code> on the computer: it sets up private
-                access through Tailscale (free), so the server is never exposed to the public internet.
+                This address only works on this computer. To reach SYNAPSE from your phone, tablet or laptop, set up Tailscale Serve (see above, or run{" "}
+                <code>synapse remote</code> on the computer): private access through Tailscale (free), never exposed to the public internet.
               </div>
+            </div>
+          )}
+          {!local && code.secure === false && (
+            <div className="callout-box warn">
+              <Icon name="alert" />
+              <div>This address is plain HTTP: the phone can open it, but offline use, the microphone and installing the app need the HTTPS address from Tailscale Serve.</div>
             </div>
           )}
         </div>

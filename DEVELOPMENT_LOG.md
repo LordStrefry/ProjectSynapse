@@ -2,6 +2,30 @@
 
 Newest first. Each entry says what changed, what was verified, and what was learned.
 
+## 2026-12-10: Tailscale for several devices
+
+**Added:**
+
+- **`synapse remote`** reads `tailscale status --json` and `tailscale serve status --json` (finding `tailscale.exe`
+  in Program Files on Windows), lists the devices on the tailnet and a numbered list of what is still to do:
+  install, sign in, MagicDNS, HTTPS certificates, Serve, Serve pointing elsewhere or at a sub-path, and Funnel
+  (critical). `--serve` runs `tailscale serve --bg <port>` after asking; it never runs Funnel. `--apply` pins the
+  address in the settings.
+- **The tailnet name is trusted automatically** while Tailscale is connected (`server.trust_tailscale_name`), so
+  the old "add it to allowed_hosts and restart" step is gone. A background check every 2 minutes, and straight
+  away when an unknown `*.ts.net` name arrives, keeps it current; a request never waits for a command.
+- **Pairing links and QR codes** use the tailnet HTTPS address even when the code is created on the computer
+  itself. Behind Serve the sign-in cookie is marked Secure.
+- **Settings → Devices** shows Ready, Not ready or Exposed, each missing step, and the tailnet's devices; the
+  pairing steps cover the iPhone, Windows tablets and laptops. A warning appears when a device opens SYNAPSE
+  over plain HTTP, which disables installing, offline use and the microphone.
+- **REMOTE_ACCESS.md:** steps for the host, iPhone, tablet and laptops; troubleshooting; a checklist for real
+  devices.
+
+**Verified:** 22 new tests with recorded and simulated `tailscale` output and a fake `tailscale` program; full
+suite 484 passed, 39 skipped; browser smoke 17 of 17, including the new remote-access check. **Not verified:** a
+real tailnet.
+
 ## 2026-12-10: Prototype hardening and packaging
 
 **Fixed:**

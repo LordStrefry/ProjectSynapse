@@ -57,7 +57,9 @@ def configured_hosts(config) -> set[str]:
     return hosts
 
 
-def host_allowed(host_header: str, config) -> bool:
+def host_allowed(host_header: str, config, extra: set[str] | frozenset[str] = frozenset()) -> bool:
+    """Whether a Host header names this computer. ``extra`` holds names found at run time, such as this computer's
+    own Tailscale name (an attacker cannot point a name inside your tailnet at your computer)."""
     name, _port = split_host(host_header)
     name = name.rstrip(".")
     if not name:
@@ -69,7 +71,22 @@ def host_allowed(host_header: str, config) -> bool:
         return True  # an IP literal cannot be a DNS-rebinding vector
     except ValueError:
         pass
-    return name in configured_hosts(config)
+    return name in configured_hosts(config) or name in extra
+
+
+def is_loopback_peer(peer: str) -> bool:
+    try:
+        return ipaddress.ip_address((peer or "").strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def forwarded_host(headers: dict, peer: str) -> str:
+    """The address the browser used, as a reverse proxy on this computer (Tailscale Serve) reports it. Only a
+    connection from this computer itself can claim one."""
+    if not is_loopback_peer(peer):
+        return ""
+    return headers.get("x-forwarded-host", "").split(",")[0].strip()
 
 
 def same_origin(origin: str, host_header: str) -> bool:
@@ -92,10 +109,12 @@ class BodyTooLarge(Exception):
 
 
 class SecurityMiddleware:
-    def __init__(self, app, *, get_config, upload_limit_mb: int = 200):
+    def __init__(self, app, *, get_config, upload_limit_mb: int = 200, get_extra_hosts=None, on_unknown_host=None):
         self.app = app
         self.get_config = get_config
         self.upload_limit = upload_limit_mb * 1024 * 1024
+        self.get_extra_hosts = get_extra_hosts or (lambda: frozenset())
+        self.on_unknown_host = on_unknown_host
 
     async def _reject(self, send, status: int, message: str) -> None:
         body = json.dumps({"error": message}).encode()
@@ -110,7 +129,17 @@ class SecurityMiddleware:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         config = self.get_config()
         host = headers.get("host", "")
-        if not host_allowed(host, config):
+        try:
+            extra = set(self.get_extra_hosts() or ())
+        except Exception:  # noqa: BLE001 - a failed lookup must not take the server down
+            extra = set()
+        if not host_allowed(host, config, extra):
+            if split_host(host)[0].rstrip(".").endswith(".ts.net"):
+                if self.on_unknown_host is not None:
+                    self.on_unknown_host()
+                return await self._reject(send, 403, "SYNAPSE does not recognise this Tailscale address yet. If it is "
+                                                     "this computer, wait a few seconds and reload, or run `synapse "
+                                                     "remote` on the computer to check the setup.")
             return await self._reject(send, 403, "This host name is not configured for SYNAPSE. Add it to "
                                                  "server.allowed_hosts if you use it on purpose.")
         path = scope.get("path", "")
@@ -119,7 +148,12 @@ class SecurityMiddleware:
         if method in UNSAFE_METHODS and is_api:
             origin = headers.get("origin")
             if origin and origin != "null" and not same_origin(origin, host):
-                return await self._reject(send, 403, "Cross-origin request refused.")
+                # Behind a reverse proxy on this computer the Host header may be the proxy's target; the address
+                # the browser used then arrives as X-Forwarded-Host, and it must be a name SYNAPSE accepts.
+                peer = (scope.get("client") or ("", 0))[0]
+                proxied = forwarded_host(headers, peer)
+                if not (proxied and host_allowed(proxied, config, extra) and same_origin(origin, proxied)):
+                    return await self._reject(send, 403, "Cross-origin request refused.")
             if origin == "null":
                 return await self._reject(send, 403, "Cross-origin request refused.")
             if not headers.get("authorization", "").lower().startswith("bearer ") and headers.get("x-synapse") != "1":

@@ -25,7 +25,7 @@ Status words in this document:
   - No Windows machine or real iPhone.
   - No Ollama, so no local language model.
   - Claude Code was not used as a provider, to avoid spending the account's usage on tests.
-  - No Tailscale.
+  - No real Tailscale. `synapse remote` and the trusted tailnet name were tested with simulated `tailscale` output.
   - No Hugging Face downloads, so no Whisper or model2vec models.
 - **Research sources:** checked live against PubMed, OpenAlex, Crossref, arXiv and ClinicalTrials.gov.
   Europe PMC, Semantic Scholar and Wikipedia were not reachable from the build network, so they were tested
@@ -82,7 +82,7 @@ Each row's acceptance test, and the tests that show it, are in [PHASE2_CHECKLIST
 | 15 | Extract and preserve findings | **Partial** | Deterministic extraction of metadata, sections, effect estimates and confidence intervals is tested, kept apart from AI interpretation. Real journal PDFs vary widely and have barely been tried. |
 | 16 | Search everything | **Tested** | Keyword, filters, graph expansion and the vector search, each result saying why it was found. Vectors here came from the built-in hashing embedder, which matches word forms, not synonyms. The neural model2vec model that the installer adds could not be downloaded in the build environment. |
 | 17 | Edit in Obsidian, see it in SYNAPSE | **Tested** | An edit written to the file appeared in the open note within 2–4 s (smoke test). Not tried with the Obsidian app itself, which writes files the same way. |
-| 18 | Access from the iPhone | **Implemented, untested** | Works in the emulated iPhone (pairing, chat, notes, offline). Not tried on a real iPhone or over Tailscale. |
+| 18 | Access from the iPhone | **Implemented, untested** | Works in the emulated iPhone (pairing, chat, notes, offline). The Tailscale path (Serve check, trusted tailnet name, pairing link with the `https://…ts.net` address, Secure cookie behind Serve) is integration-tested with simulated Tailscale output and browser-tested with simulated Serve headers. Not tried on a real iPhone or a real tailnet. |
 | 19 | Authenticate from another device | **Tested** | Single-use pairing codes, scoped device tokens, lock-out after repeated failures, sign-out (automated and emulated phone) |
 | 20 | Voice interaction | **Implemented, untested** | Push-to-talk upload, local transcription and spoken answers exist. Never run with a real microphone or a real Whisper model. |
 | 21 | Talk to a specialised agent | **Tested without a model** | The chat has an agent picker (SCHOLAR, CRITIC, MENTOR …). Without a model, agents give structured briefings rather than written analysis. |
@@ -126,9 +126,10 @@ Each row's acceptance test, and the tests that show it, are in [PHASE2_CHECKLIST
 | Epidemiology calculators | Tested | Not built | `synapse calc`, the API, and Claude over MCP; the R code is generated but not executed in tests |
 | Document upload | Tested | Tested | OCR is implemented but untested with a real Tesseract |
 | Phone: pairing, offline, queue | Tested | Tested (emulated) | Real iPhone untested |
+| Other devices over Tailscale: `synapse remote`, `--serve`, Settings → Devices status | Tested (simulated Tailscale) | Tested (simulated) | Real tailnet untested; see REMOTE_ACCESS.md |
 | Voice | Implemented | Implemented | Untested with real audio and models |
 | Agents | Tested | Tested (picker) | |
 | MCP server for Claude Desktop / Claude Code | Tested | n/a | Never connected to a real Claude Desktop here |
 | Backups and export | Tested | Partial | Back up and export buttons; restore is command line |
 | Outbound activity log | Tested | Tested | Settings → Outbound activity |
-| Windows install and start | Written | n/a | Not run on Windows |
+| Windows install and start | Written | n/a | You reported it running on Windows on 2026-12-10 (an upload was attempted). Not run or measured here. |

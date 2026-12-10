@@ -89,7 +89,10 @@ def create_app(core, *, static_dir: Path | None = None) -> FastAPI:
         raise HTTPException(404, f"Unknown API endpoint /api/{rest}")
 
     _mount_interface(api, static_dir or STATIC_DIR)
-    api.add_middleware(SecurityMiddleware, get_config=lambda: core.config)
+    api.add_middleware(SecurityMiddleware, get_config=lambda: core.config,
+                       get_extra_hosts=lambda: core.remote.trusted_hosts() if core.config.server.trust_tailscale_name
+                       else frozenset(),
+                       on_unknown_host=lambda: core.remote.refresh_soon())
     return api
 
 

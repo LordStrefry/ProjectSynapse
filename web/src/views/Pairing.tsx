@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Device } from "../App";
 import { Icon, Logo } from "../components/Icon";
 import { NeuralBackdrop } from "../components/NeuralBackdrop";
+import { InsecureContextWarning } from "../components/SecureContext";
 import { errorText, post } from "../lib/api";
 import { deviceName, isMobileUA } from "../lib/format";
 
@@ -46,6 +47,7 @@ export function Pairing({ message, locked, onPaired }: { message?: string; locke
           SYNAPSE runs on your own computer. To use it here, enter a one-time pairing code. Get one by running{" "}
           <code>synapse pair</code> on the computer, or from <strong>Settings → Devices</strong> on a device that is already paired.
         </p>
+        <InsecureContextWarning />
         {locked ? (
           <div className="callout-box warn">
             <Icon name="clock" />

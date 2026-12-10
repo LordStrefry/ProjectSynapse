@@ -184,6 +184,13 @@ class Synapse:
         return JobManager(self)
 
     @cached_property
+    def remote(self):
+        """Tailscale's state for access from your other devices (read in the background, never per request)."""
+        from .remote import RemoteMonitor
+
+        return RemoteMonitor(lambda: self.config.server.port)
+
+    @cached_property
     def nocturne(self):
         from .nocturne import Nocturne
 

@@ -146,6 +146,10 @@ def cmd_doctor(args) -> int:
         print(f"        synapse config set providers.ollama.light_model {rec['light_model']}")
         print(f"        synapse config set providers.ollama.embed_model {rec['embed_model']}")
         print(f"  ({rec['verify_note']})")
+    from .remote import detect as detect_remote
+
+    remote = detect_remote(app.config.server.port)
+    print(f"\nOther devices: {remote.summary()}" + ("" if remote.url else " (run `synapse remote`)"))
     print(f"\nZero-cost mode: {'ON' if app.config.cost.zero_cost_mode else 'OFF'}")
     app.shutdown()
     return 0

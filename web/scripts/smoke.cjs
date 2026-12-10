@@ -338,6 +338,19 @@ async function main() {
     await page.getByText("This computer").first().waitFor({ timeout: 15000 });
   });
 
+  await check("settings say whether other devices can reach SYNAPSE, from Tailscale's real state", async () => {
+    await page.goto(base + "/settings");
+    const box = page.locator(".remote-access");
+    await box.getByText("Reach SYNAPSE from your other devices").waitFor({ timeout: 15000 });
+    const remote = await (await page.request.get(base + "/api/system/remote")).json();
+    // whatever this computer has, the box shows the server's own reading of it, not a canned message
+    if (remote.problems.length === 0) await box.getByText(remote.summary, { exact: true }).waitFor({ timeout: 10000 });
+    for (const p of remote.problems) await box.getByText(p.text, { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole("button", { name: "Create pairing code" }).click();
+    if (remote.url) await page.getByText(remote.url).first().waitFor({ timeout: 10000 });
+    else await page.getByText("This address only works on this computer").waitFor({ timeout: 10000 });
+  });
+
   await check("forget the note: it leaves the vault, the API and search", async () => {
     // Open it by id: the conversation about it has the same title.
     await page.goto(`${base}/notes/${encodeURIComponent(noteId)}`);

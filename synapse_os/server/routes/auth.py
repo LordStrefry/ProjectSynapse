@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from ..auth import SCOPES, AuthError, Device
-from ..deps import COOKIE_NAME, client_ip, core, device_for, require
+from ..deps import COOKIE_NAME, client_ip, core, device_for, public_base, require
+from ..security import is_loopback_peer
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -27,7 +28,11 @@ class DeviceUpdate(BaseModel):
 
 
 def _secure(request: Request) -> bool:
-    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    if request.url.scheme == "https":
+        return True
+    peer = request.client.host if request.client else ""
+    # Tailscale Serve (or another proxy on this computer) terminates HTTPS and forwards plain HTTP to SYNAPSE.
+    return is_loopback_peer(peer) and request.headers.get("x-forwarded-proto", "").lower() == "https"
 
 
 def set_session_cookie(request: Request, response: Response, token: str, days: int) -> None:
@@ -88,9 +93,11 @@ def new_pairing_code(body: PairingCodeBody, request: Request, dev: Device = Depe
     if scopes is not None and any(s not in SCOPES for s in scopes):
         raise HTTPException(400, f"Unknown scope; choose from {', '.join(SCOPES)}")
     info = request.app.state.auth.create_pairing_code(scopes=scopes, label=body.label, created_by=dev.id)
-    base = app.config.server.public_base_url or str(request.base_url).rstrip("/")
-    info["url"] = f"{base.rstrip('/')}/#pair={info['code'].replace('-', '')}"
+    base, how = public_base(request, app)
+    info["url"] = f"{base}/#pair={info['code'].replace('-', '')}"
     info["base_url"] = base
+    info["access"] = how
+    info["secure"] = base.startswith("https://") or how == "local"
     return info
 
 

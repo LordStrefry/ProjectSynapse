@@ -4,13 +4,20 @@ Newest first within each section. Items move to DEVELOPMENT_LOG.md when they are
 
 ## Not yet verified
 
-- **Windows has never run SYNAPSE.**
+- **Windows: one user report so far.** On 2026-12-10 you reported that SYNAPSE ran on Windows far enough to
+  upload a document, and that it refused the 382.7 MB OpenStax Biology 2e PDF because of the 200 MB upload limit.
+  Nothing else about the Windows install has been reported or measured yet.
   - The install and start scripts were written for Windows PowerShell 5.1 and checked statically: ASCII only,
-    balanced brackets, no PowerShell 7 syntax. They have not been executed.
+    balanced brackets, no PowerShell 7 syntax. This session could not execute them.
   - The Python code has Windows-specific handling, such as retrying when antivirus or a sync client holds a file
     and rejecting reserved file names. That handling is covered by tests on Linux only.
 - **No real iPhone or Tailscale test.** The phone experience was tested with an emulated iPhone over localhost.
-  The PWA service worker needs HTTPS, which `tailscale serve` provides; that part is untested.
+  The Tailscale support (`synapse remote`, the trusted tailnet name, pairing links with the tailnet address, the
+  **Settings → Devices** status) was tested against recorded and simulated `tailscale` output and a fake
+  `tailscale` program, and in a browser that sent the headers Tailscale Serve sends. It has not run on a real
+  tailnet. The JSON layout of `tailscale status` and `tailscale serve status` can change between Tailscale
+  versions; SYNAPSE reads it defensively, but a new layout could make it report "Serve is not set up" wrongly.
+  REMOTE_ACCESS.md ends with the checklist to run on your devices.
 - **No real language model has been in the loop.** Answers written by Ollama models or by Claude, AI-based
   relation extraction, classification and agent analyses are tested only with simulated providers. Prompt
   quality is unmeasured.
