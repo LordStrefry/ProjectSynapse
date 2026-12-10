@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from ...knowledge import taxonomy
 from ...schema import NOTE_TYPES, PRIVACY_CLASSES, TYPE_FOLDERS, relation_phrase
 from ...util import loads
 from ...vault.fs import ConflictError, VaultPathError
@@ -74,7 +75,9 @@ def list_notes(app=Depends(core), dev: Device = Depends(require("read")), type: 
 
 @router.get("/notes/types")
 def note_types(dev: Device = Depends(require("read"))):
-    return {"types": NOTE_TYPES, "folders": TYPE_FOLDERS, "privacy_classes": PRIVACY_CLASSES}
+    return {"types": NOTE_TYPES, "folders": TYPE_FOLDERS, "privacy_classes": PRIVACY_CLASSES,
+            "domains": {k: d.label for k, d in taxonomy.DOMAINS.items()},
+            "groups": {k: g.label for k, g in taxonomy.GROUPS.items()}}
 
 
 @router.get("/notes/{note_id}")

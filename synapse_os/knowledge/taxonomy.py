@@ -31,18 +31,22 @@ class Domain:
     extra: dict = field(default_factory=dict)
 
 
+# Discipline colours are a validated categorical palette for dark surfaces, assigned in this fixed order (one slot per
+# group, never cycled): every adjacent pair stays distinguishable under protanopia and deuteranopia (CVD ΔE ≥ 10 in
+# OKLab ×100), with ≥ 3:1 contrast on the interface's card and graph backgrounds. Colour is never the only cue:
+# labels, legends and filters name the disciplines too. "Uncategorized" is a neutral grey, not a ninth hue.
 GROUPS = {
     g.key: g
     for g in [
-        Group("life-sciences", "Life Sciences", "#2dd4bf"),
-        Group("medicine-public-health", "Medicine & Public Health", "#f472b6"),
-        Group("physical-sciences", "Physical Sciences", "#a78bfa"),
-        Group("formal-sciences", "Mathematics, Statistics & Methods", "#facc15"),
-        Group("technology-engineering", "Technology & Engineering", "#38bdf8"),
-        Group("humanities-social", "Humanities & Social Sciences", "#fb923c"),
-        Group("personal-professional", "Personal & Professional", "#a3e635"),
-        Group("interests", "Entertainment & Interests", "#f87171"),
-        Group("uncategorized", "Uncategorized", "#94a3b8"),
+        Group("life-sciences", "Life Sciences", "#338ced"),
+        Group("medicine-public-health", "Medicine & Public Health", "#e76624"),
+        Group("physical-sciences", "Physical Sciences", "#00a888"),
+        Group("formal-sciences", "Mathematics, Statistics & Methods", "#d28e05"),
+        Group("technology-engineering", "Technology & Engineering", "#e24d8b"),
+        Group("humanities-social", "Humanities & Social Sciences", "#0aac23"),
+        Group("personal-professional", "Personal & Professional", "#9887ef"),
+        Group("interests", "Entertainment & Interests", "#eb6263"),
+        Group("uncategorized", "Uncategorized", "#7c8aa0"),
     ]
 }
 

@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ... import __version__
+from ...knowledge import taxonomy
 from ...secrets import SecretNameError
 from ...settings import change_fingerprint, plan_changes, public_config
 from ...util import iso, utcnow
@@ -56,6 +57,8 @@ def knowledge_stats(app) -> dict:
     domains = [dict(r) for r in db.query(
         "SELECT domain, COUNT(*) AS n FROM notes WHERE domain IS NOT NULL AND domain != '' AND type != 'system' "
         "GROUP BY domain ORDER BY n DESC LIMIT 12")]
+    for d in domains:
+        d["label"] = taxonomy.domain_label(d["domain"])
     since = iso(utcnow() - timedelta(days=7 * 12))
     weekly = [dict(r) for r in db.query(
         "SELECT strftime('%Y-%W', created) AS week, COUNT(*) AS n FROM notes WHERE created >= ? AND type != 'system' "
@@ -104,7 +107,8 @@ def status(app=Depends(core), dev: Device = Depends(require("read"))):
         "research_sources": _cached("sources", 30.0, app.research.source_status),
         "search": _cached("search", 10.0, app.search.status),
         "cost": {"zero_cost_mode": cfg.cost.zero_cost_mode, "usage": app.sentinel.usage_summary()},
-        "privacy": {"external_ai_allowed": cfg.privacy.external_ai_allowed, "default": cfg.privacy.default_privacy},
+        "privacy": {"external_ai_allowed": cfg.privacy.external_ai_allowed, "default": cfg.privacy.default_privacy,
+                    "default_document": cfg.privacy.default_document_privacy},
         "voice": voice_status(app),
         "backup": backup_status(app),
         "devices": app.db.scalar("SELECT COUNT(*) FROM devices WHERE revoked = 0"),
@@ -137,8 +141,8 @@ def activity(app=Depends(core), dev: Device = Depends(require("read")), limit: i
         "SELECT id, title, type, path, domain, updated, created, status FROM notes WHERE type != 'system' "
         "ORDER BY updated DESC LIMIT ?", (limit,))]
     research = [dict(r) for r in db.query(
-        "SELECT id, question, mode, started, finished, conversation_id, summary FROM research_sessions "
-        "ORDER BY started DESC LIMIT ?", (min(limit, 20),))]
+        "SELECT id, question, mode, status, created, finished, conversation_id, note_id, summary "
+        "FROM research_sessions WHERE private = 0 ORDER BY created DESC LIMIT ?", (min(limit, 20),))]
     events = [e for e in app.events.recent[-limit:]][::-1]
     return {"recent_notes": recent_notes, "research_sessions": research, "events": events}
 

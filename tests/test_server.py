@@ -151,6 +151,20 @@ def test_status_reports_real_numbers(api, app):
     assert {"extractive", "ollama", "claude_code", "anthropic_api"} <= names
 
 
+def test_activity_lists_recent_notes_and_public_research(api, app):
+    admin = pair(api)
+    api.post("/api/notes", json={"title": "Wolbachia", "type": "concept", "body": "An endosymbiont."}, headers=admin)
+    for sid, question, private in (("rs_pub", "Does Wolbachia block dengue?", 0), ("rs_priv", "(private question)", 1)):
+        app.db.execute("INSERT INTO research_sessions(id, question, mode, status, created, finished, private) "
+                       "VALUES(?,?,?,?,?,?,?)", (sid, question, "standard", "done", iso(), iso(), private))
+    r = api.get("/api/activity", headers=admin)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["recent_notes"][0]["title"] == "Wolbachia"
+    assert [s["id"] for s in data["research_sessions"]] == ["rs_pub"]
+    assert data["research_sessions"][0]["question"] == "Does Wolbachia block dengue?"
+
+
 def test_ask_streams_every_step(api):
     admin = pair(api)
     r = api.post("/api/ask", json={"question": "What is antibody-dependent enhancement in dengue?", "research": True},
