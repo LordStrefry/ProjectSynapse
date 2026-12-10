@@ -34,6 +34,8 @@ finding before hitting its usage limit. No runtime code or Windows launchers wer
   The candidate served its packaged interface and health on loopback. Hashes of the original home
   and vault matched before rollback. The previous server reopened its own schema 6 home.
 - An isolated packaged server and CLI imported a generated 60-page PDF with zero failed pages. A book-only extractive answer quoted the expected passage at printed p. 39 (PDF page 43).
+- The source ZIP passed its CRC check. All five ASCII launchers retained CRLF, the compiled
+  asset references resolved, and the COMMAND memory and both skill bundles were included.
 - Prior validation at the identical application revision reported 560 backend passes, 39 skips,
   40 web passes and 19 Chromium smoke checks. The present preparation does not extend that to
   actual Windows PowerShell or the desktop hardware.
