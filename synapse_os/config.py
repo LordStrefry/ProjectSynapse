@@ -174,6 +174,47 @@ class CortexConfig(BaseModel):
     reasoning: Literal["auto", "quick", "standard", "deep"] = "auto"
 
 
+class NocturneConfig(BaseModel):
+    """NOCTURNE: research that runs on its own while SYNAPSE is running, within the limits set here.
+
+    Nothing starts that you did not ask for or approve. ``autonomy`` decides what SYNAPSE may start itself:
+    "submitted" runs the tasks you submit (and the sub-tasks they are split into); "within-approved" also runs
+    knowledge-gap tasks found while working on a task you approved, inside that task's limits; "off" starts
+    nothing on its own (Run now still works). Every outside request still goes through the research client's
+    rate limits and outbound-activity log, and every model call through the zero-cost router.
+    """
+    enabled: bool = True
+    autonomy: Literal["off", "submitted", "within-approved"] = "submitted"
+    # When background and deep research may run. The interactive queue runs whenever SYNAPSE is running.
+    schedule: Literal["always", "overnight", "weekends", "custom"] = "always"
+    window_start: str = Field(default="22:00", pattern=r"^\d{2}:\d{2}$")  # local time (overnight and custom)
+    window_end: str = Field(default="07:00", pattern=r"^\d{2}:\d{2}$")
+    days: list[int] = Field(default_factory=lambda: list(range(7)))  # 0 = Monday (custom)
+    only_when_idle: bool = False
+    idle_minutes: int = Field(default=10, ge=1, le=240)
+    only_on_ac_power: bool = True
+    pause_when_fullscreen: bool = True  # full-screen games and presentations (Windows)
+    max_cpu_percent: int = Field(default=70, ge=10, le=100)
+    max_memory_percent: int = Field(default=85, ge=20, le=100)
+    max_gpu_percent: int = Field(default=40, ge=0, le=100)
+    max_gpu_temperature_c: int = Field(default=83, ge=40, le=100)
+    # Limits that stop research from running away
+    max_depth: int = Field(default=2, ge=0, le=5)
+    max_subtasks: int = Field(default=8, ge=0, le=40)
+    max_auto_tasks_per_day: int = Field(default=20, ge=0, le=500)
+    max_minutes_per_task: int = Field(default=30, ge=1, le=1440)
+    max_requests_per_task: int = Field(default=150, ge=0, le=5000)
+    max_requests_per_day: int = Field(default=1500, ge=0, le=50000)
+    max_model_calls_per_task: int = Field(default=40, ge=0, le=2000)
+    max_new_notes_per_day: int = Field(default=300, ge=0, le=20000)
+    max_storage_mb_per_day: int = Field(default=200, ge=1, le=100000)
+    cooldown_days: int = Field(default=14, ge=0, le=365)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    # Background research uses only models on this computer (Ollama and other local servers), so it never uses
+    # your Claude plan's limits. Switch off to let it use any provider the router allows.
+    local_models_only: bool = True
+
+
 class VoiceConfig(BaseModel):
     enabled: bool = True
     stt: Literal["auto", "whisper", "browser", "off"] = "auto"
@@ -220,6 +261,7 @@ class SynapseConfig(BaseModel):
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
     cortex: CortexConfig = Field(default_factory=CortexConfig)
+    nocturne: NocturneConfig = Field(default_factory=NocturneConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)

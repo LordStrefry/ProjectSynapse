@@ -8,7 +8,10 @@ always the last resort, so SYNAPSE keeps working with no model at all.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
+import threading
 import time
 from typing import Callable
 
@@ -21,6 +24,42 @@ from .extractive import ExtractiveProvider
 from .local import OllamaProvider, OpenAICompatProvider
 
 log = logging.getLogger(__name__)
+
+
+class ModelBudget:
+    """Limits on model use while a NOCTURNE task runs: a number of calls, and optionally local models only."""
+
+    def __init__(self, limit: int | None, *, local_only: bool = True, used: int = 0):
+        self.limit = limit
+        self.local_only = local_only
+        self.used = used
+        self._lock = threading.Lock()
+
+    def refusal(self, provider: Provider) -> str | None:
+        if provider.name == "extractive":
+            return None
+        if self.local_only and provider.external:
+            return "background research uses local models only (Settings: research queue)"
+        with self._lock:
+            if self.limit is not None and self.used >= self.limit:
+                return f"this research task has used all {self.limit} of its model calls"
+        return None
+
+    def spend(self) -> None:
+        with self._lock:
+            self.used += 1
+
+
+MODEL_BUDGET: contextvars.ContextVar[ModelBudget | None] = contextvars.ContextVar("synapse_model_budget", default=None)
+
+
+@contextlib.contextmanager
+def model_budget(budget: ModelBudget | None):
+    token = MODEL_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        MODEL_BUDGET.reset(token)
 
 
 class AIRouter:
@@ -64,12 +103,17 @@ class AIRouter:
     def complete(self, req: AIRequest, on_text: OnText | None = None,
                  on_reset: Callable[[], None] | None = None) -> AIResult:
         attempts: list[dict] = []
+        budget = MODEL_BUDGET.get()
         for name in self.candidates(req):
             provider = self.providers[name]
             decision = self.sentinel.authorize_ai(provider, req)
             if not decision.allowed:
                 if decision.code != "disabled":
                     attempts.append({"provider": name, "status": "blocked", "reason": decision.reason})
+                continue
+            refusal = budget.refusal(provider) if budget is not None else None
+            if refusal:
+                attempts.append({"provider": name, "status": "blocked", "reason": refusal})
                 continue
             ok, why = provider.available()
             if not ok:
@@ -83,6 +127,8 @@ class AIRouter:
                     on_text(text)
 
             started = time.perf_counter()
+            if budget is not None and name != "extractive":
+                budget.spend()
             try:
                 result = provider.complete(req, relay if on_text else None)
             except ProviderUnavailable as exc:

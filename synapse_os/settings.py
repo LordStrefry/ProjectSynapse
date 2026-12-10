@@ -17,6 +17,7 @@ from .config import PRIVACY_ORDER, SynapseConfig
 # Settings the interface may change. Everything else (paths, internal tuning) is CLI/config-file only.
 EDITABLE_PREFIXES = (
     "cost.", "privacy.", "providers.", "embeddings.", "research.", "voice.", "backup.", "learning.", "ui.",
+    "nocturne.", "cortex.",
     "server.allowed_hosts", "server.public_base_url", "server.session_days", "server.open_browser",
     "vault.watch", "vault.trash_days", "vault.history_days", "vault.history_versions", "vault.assign_ids",
 )
@@ -89,6 +90,15 @@ def review_change(key: str, old: Any, new: Any) -> str | None:
         return f"Pairing links will point to {new}."
     if key == "research.auto_research" and new is True and old is False:
         return "Questions that need current information will be researched automatically using free public sources."
+    if key == "nocturne.autonomy" and new == "within-approved" and old != "within-approved":
+        return ("SYNAPSE will research follow-up questions it finds while researching (knowledge gaps) without "
+                "asking you first, within the daily limits, using free public sources.")
+    if key == "nocturne.local_models_only" and new is False and old is not False:
+        return ("Background research may then use any provider the router allows, such as Claude through Claude "
+                "Code (which counts against your Claude plan's limits), not only models on this computer.")
+    if key in ("nocturne.max_requests_per_day", "nocturne.max_auto_tasks_per_day") and \
+            float(new or 0) > float(old or 0):
+        return f"Lets background research do more each day ({key.split('.')[-1].replace('_', ' ')}: {new})."
     if key == "privacy.keep_audio" and new is True:
         return "Voice recordings will be kept after transcription."
     if key == "voice.stt" and new == "browser" and old != "browser":

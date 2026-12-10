@@ -1,0 +1,395 @@
+"""What each kind of research task does, stage by stage.
+
+Every handler is built from the same parts SYNAPSE uses when you ask a question yourself: the research engine,
+the answer pipeline (which writes the vault), CORTEX claim verification and the gap tracker. Nothing here invents
+results: when a step cannot run (no connection, no source text, no model) the task says so and either waits or
+finishes with what it has.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from ..research.engine import MODES
+from ..util import iso, normalize_name, truncate, utcnow
+from . import planner
+from .runner import Deferred, LimitReached, TaskContext
+
+log = logging.getLogger(__name__)
+
+CONTRADICTION_VERDICTS = {"disputed", "contradicted", "possible-contradiction", "verified-with-doubt"}
+STEP_STATES = {"retrieve": "retrieving", "research": "retrieving", "synthesize": "analyzing", "verify": "verifying",
+               "extract": "processing", "integrate": "processing", "suggest": "analyzing"}
+
+
+# ---------------------------------------------------------------------------------------------- shared steps
+def ensure_conversation(ctx: TaskContext) -> str:
+    """The conversation (and so the research note) that records this request: one per top-level task."""
+    store = ctx.store
+    task = store.require(ctx.id)
+    if task["conversation_id"]:
+        return task["conversation_id"]
+    root = store.require(task["root_id"]) if task["root_id"] != task["id"] else task
+    conv_id = root["conversation_id"]
+    if not conv_id:
+        conv = ctx.app.assistant.conversations.create(title=root["title"], agent=root["agent"] or "scholar",
+                                                      mode=root["mode"] or "standard")
+        conv_id = conv["id"]
+        store.update(root["id"], conversation_id=conv_id)
+    if task["id"] != root["id"]:
+        store.update(task["id"], conversation_id=conv_id)
+    return conv_id
+
+
+def note_title(ctx: TaskContext) -> str:
+    root = ctx.store.require(ctx.task["root_id"])
+    return f"{(root['created'] or iso())[:10]} {root['title']}"
+
+
+def answer_question(ctx: TaskContext, question: str, *, mode: str, agent: str = "scholar",
+                    research: bool = True) -> dict:
+    """Research a question and answer it through the normal pipeline, writing the findings into the vault."""
+    app = ctx.app
+    task = ctx.task
+    mode = mode if mode in MODES else "standard"
+    prefetched = None
+    if research and MODES[mode].external:
+        prefetched = app.research.search(question, mode)
+        if prefetched.offline and ctx.requests.exhausted:
+            raise LimitReached(f"it used all {ctx.requests.limit} of its outside requests")
+        if prefetched.offline:
+            raise Deferred("no research source could be reached (no internet connection, or blocked)", minutes=15)
+        ctx.note(f"Found {len(prefetched.records)} source record(s), selected {len(prefetched.selected)} "
+                 f"({', '.join(prefetched.sources_used) or 'no source answered'})")
+    conv_id = ensure_conversation(ctx)
+
+    def on_event(kind: str, data: dict) -> None:
+        if kind == "step" and data.get("status") == "running" and data.get("key") in STEP_STATES:
+            ctx.set_state(STEP_STATES[data["key"]], data.get("label") or "")
+
+    res = app.assistant.ask(question, conversation_id=conv_id, agent=agent, mode=mode, research=research,
+                            level=_level_key(task["level"]), project=task["project"], remember=True,
+                            prefetched=prefetched, note_type="research", note_title=note_title(ctx),
+                            on_event=on_event)
+    knowledge = res.get("knowledge") or {}
+    note = knowledge.get("conversation_note") or {}
+    if note.get("id"):
+        root_id = task["root_id"]
+        if not ctx.store.require(root_id)["note_id"]:
+            ctx.store.update(root_id, note_id=note["id"])
+        ctx.store.update(task["id"], note_id=note["id"])
+    created_sources = sum(1 for s in knowledge.get("sources") or [] if s.get("created"))
+    created_concepts = sum(1 for c in knowledge.get("concepts") or [] if c.get("created"))
+    ctx.add_usage(sources_added=created_sources, notes_created=created_sources + created_concepts +
+                  (1 if note.get("created") else 0))
+    touched = [c["id"] for c in knowledge.get("concepts") or [] if c.get("id")]
+    return {
+        "question": question, "mode": mode, "conversation_id": conv_id, "note": note,
+        "provider": (res.get("provider") or {}).get("provider_label"),
+        "research": {k: v for k, v in (res.get("research") or {}).items() if k != "queries"},
+        "citations": {"sources": (res.get("citations") or {}).get("sources") or [],
+                      "removed": (res.get("citations") or {}).get("removed") or []},
+        "sources": [{k: s.get(k) for k in ("title", "doi", "pmid", "evidence", "year", "url")}
+                    for s in res.get("sources") or []][:30],
+        "knowledge": {"sources": [{k: s.get(k) for k in ("id", "title", "path", "created")}
+                                  for s in knowledge.get("sources") or []],
+                      "concepts": [{k: c.get(k) for k in ("id", "title", "path", "created")}
+                                   for c in knowledge.get("concepts") or []],
+                      "claims_added": knowledge.get("claims_added", 0), "conversation_note": note},
+        "follow_ups": res.get("follow_ups") or [],
+        "segment_stats": res.get("segment_stats") or {},
+        "touched": touched,
+        "warnings": res.get("warnings") or [],
+    }
+
+
+def _level_key(level: str | None) -> str | None:
+    """Curriculum levels to the explanation levels the answer pipeline knows."""
+    return {"introductory": "beginner", "undergraduate": "undergraduate", "advanced-undergraduate": "undergraduate",
+            "graduate": "graduate", "research": "specialist"}.get(level or "", None)
+
+
+def verify_notes(ctx: TaskContext, note_ids: list[str]) -> dict:
+    """CORTEX: check the claims of the notes this task touched against their sources (and open-access full text)."""
+    app = ctx.app
+    use_model = app.config.cortex.model_verification in ("background", "always")
+    out: dict[str, Any] = {"notes": 0, "claims": 0, "verdicts": {}, "contradictions": []}
+    for note_id in list(dict.fromkeys(note_ids))[:25]:
+        ctx.check(gate=False)
+        try:
+            result = app.claims.verify_note(note_id, use_model=use_model, fetch=True, actor="nocturne")
+        except LookupError:
+            continue
+        except Exception as exc:  # noqa: BLE001 - one unreadable note must not fail the task
+            ctx.note(f"Could not check the claims of a note: {type(exc).__name__}: {truncate(str(exc), 200)}")
+            continue
+        out["notes"] += 1
+        for claim in result["claims"]:
+            if not claim["records"]:
+                continue
+            out["claims"] += 1
+            out["verdicts"][claim["verdict"]] = out["verdicts"].get(claim["verdict"], 0) + 1
+            if claim["verdict"] in CONTRADICTION_VERDICTS:
+                out["contradictions"].append({"note_id": note_id, "block_id": claim["block_id"],
+                                              "claim": truncate(claim["text"], 200), "verdict": claim["verdict"]})
+    ctx.add_usage(claims_checked=out["claims"])
+    for item in out["contradictions"]:
+        ctx.checkpoint["flags"].append({"kind": "contradiction", "title": item["claim"], "severity": "important",
+                                        "note_id": item["note_id"], "block_id": item["block_id"]})
+    return out
+
+
+def record_gaps(ctx: TaskContext, answer: dict) -> dict:
+    service = ctx.service
+    found = service.gaps.from_answer(answer, question=answer["question"], task_id=ctx.id)
+    for gap in found["open"]:
+        if gap["new"]:
+            ev = (gap["evidence"] or [{}])[0]
+            ctx.flag("open-question", gap["topic"], f"A source states this is not yet known: {ev.get('source', '')}",
+                     data={"gap_id": gap["id"], "source_id": ev.get("source_id"), "quote": ev.get("quote")},
+                     key=f"gap:{gap['id']}")
+    return {kind: [{"id": g["id"], "topic": g["topic"], "new": g["new"], "relevance": g["relevance"]} for g in items]
+            for kind, items in found.items()}
+
+
+def follow_up(ctx: TaskContext, gaps: dict) -> dict:
+    """Turn the most relevant new vault gaps into research tasks, within the limits and approval rules."""
+    service = ctx.service
+    cfg = ctx.cfg
+    out: dict[str, Any] = {"queued": [], "awaiting_approval": [], "skipped": []}
+    if cfg.autonomy == "off":
+        out["skipped"].append("automatic follow-up research is switched off")
+        return out
+    candidates = sorted((g for g in gaps.get("vault", []) if g["new"]), key=lambda g: -g["relevance"])[:3]
+    for gap in candidates:
+        task, reason = service.subtask(ctx.task, f"What is {gap['topic']}?", kind="question", origin="gap",
+                                       queue="background", mode="standard", origin_ref=gap["id"])
+        if task is None:
+            out["skipped"].append(f"{gap['topic']}: {reason}")
+            continue
+        service.gaps.set_status(gap["id"], "queued", task_id=task["id"])
+        (out["awaiting_approval"] if task["state"] == "awaiting-approval" else out["queued"]).append(
+            {"id": task["id"], "title": task["title"]})
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- handlers
+class Handler:
+    def run(self, ctx: TaskContext) -> str:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def finish(self, ctx: TaskContext) -> str:
+        return "done"
+
+
+class QuestionHandler(Handler):
+    """Answer one question with research, check the new claims, record what is still unknown."""
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        mode = task["mode"] or "standard"
+        answer = ctx.stage("answer", "retrieving", "Searching your notes and the literature",
+                           lambda: answer_question(ctx, task["request"], mode=mode, agent=task["agent"] or "scholar"))
+        ctx.progress(0.6)
+        ctx.stage("verify", "verifying", "Checking the new claims against their sources",
+                  lambda: verify_notes(ctx, answer["touched"]))
+        ctx.progress(0.8)
+        gaps = ctx.stage("gaps", "analyzing", "Recording what is still unknown", lambda: record_gaps(ctx, answer))
+        ctx.stage("follow-up", "planning", "Deciding what to look into next", lambda: follow_up(ctx, gaps))
+        ctx.progress(1.0)
+        return "done"
+
+
+class DecomposeHandler(Handler):
+    """Learn a subject or investigate a topic: split it into questions, answer each, then summarize."""
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+
+        def make_plan() -> dict:
+            budget = task["budget"] or {}
+            limit = min(int(budget.get("max_subtasks", ctx.cfg.max_subtasks)), ctx.cfg.max_subtasks)
+            p = planner.plan(ctx.app, task["request"], kind=task["kind"], level=task["level"],
+                             privacy=task["privacy"], limit=limit)
+            return {"topic": p.topic, "level": p.level, "method": p.method, "subquestions": p.subquestions,
+                    "notes": p.notes}
+
+        plan = ctx.stage("plan", "planning", "Splitting the request into questions", make_plan)
+        if plan["level"] and not task["level"]:
+            ctx.store.update(task["id"], level=plan["level"])
+
+        def create() -> dict:
+            made, skipped = [], []
+            for sub in plan["subquestions"]:
+                child, reason = ctx.service.subtask(task, sub["question"], kind="question", origin="subtask",
+                                                    queue=task["queue"], mode=sub.get("mode") or "standard",
+                                                    level=plan["level"])
+                if child is None:
+                    skipped.append(f"{truncate(sub['question'], 100)}: {reason}")
+                else:
+                    made.append(child["id"])
+            return {"count": len(made), "ids": made, "skipped": skipped, "method": plan["method"]}
+
+        created = ctx.stage("subtasks", "planning", "Queuing the sub-questions", create)
+        ctx.note(f"{created['count']} sub-question(s) queued (planned from {plan['method']})"
+                 + (f"; skipped: {'; '.join(created['skipped'])}" if created["skipped"] else ""))
+        if created["count"] == 0:
+            return QuestionHandler().run(ctx)
+        return "waiting"
+
+    def finish(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        plan = ctx.checkpoint["stages"].get("plan") or {}
+        children = ctx.store.children(task["id"])
+        answered = [c for c in children if c["state"] in ("completed", "flagged")]
+        if not answered:
+            ctx.note("None of the sub-questions could be answered, so there is nothing to summarize.")
+            return "done"
+        topic = plan.get("topic") or task["request"]
+        level = f" at {plan['level'].replace('-', ' ')} level" if plan.get("level") else ""
+
+        def synthesize() -> dict:
+            question = (f"Summarize what has now been established about {topic}{level}: the key findings, how "
+                        "certain each is, and what remains open.")
+            return answer_question(ctx, question, mode="local", agent="core", research=False)
+
+        ctx.stage("synthesis", "analyzing", "Summarizing what was learned", synthesize)
+        return "done"
+
+
+class MonitorHandler(Handler):
+    """Look for publications on a topic that appeared since the last run; flag notable ones."""
+
+    MAX_NEW = 12
+    NOTABLE = {"rct", "meta-analysis", "systematic-review", "guideline"}
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        state = ctx.checkpoint.setdefault("monitor", {})
+        topic = planner.topic_of(task["request"])
+        since = state.get("since") or (utcnow().date().fromordinal(utcnow().date().toordinal() - 30)).isoformat()
+
+        def search() -> dict:
+            records = ctx.service.recent_publications(topic, since)
+            return {"since": since, "records": [r.to_dict() for r in records]}
+
+        found = ctx.stage("search", "retrieving", f"Looking for publications since {since}", search)
+
+        def process() -> dict:
+            from ..research.models import SourceRecord
+
+            seen = set(state.get("seen") or [])
+            new, integrator = [], ctx.app.assistant.integrator
+            for data in found["records"]:
+                rec = SourceRecord.from_dict(data)
+                key = rec.doi or rec.pmid or rec.pmcid or normalize_name(rec.title)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                change = integrator.ensure_source(rec, context=f"Found by monitoring “{topic}”", privacy="public",
+                                                  history=f"Added by the research queue (monitoring {topic})")
+                if change.created:
+                    ctx.add_usage(sources_added=1, notes_created=1)
+                new.append({"note_id": change.id, "title": rec.title, "design": rec.study_design or rec.evidence_level,
+                            "year": rec.year, "published": rec.published, "retracted": rec.retracted,
+                            "created": change.created, "url": rec.best_url()})
+                if len(new) >= self.MAX_NEW:
+                    break
+            state["seen"] = sorted(seen)[-2000:]
+            return {"new": new}
+
+        processed = ctx.stage("process", "processing", "Adding new publications to the vault", process)
+
+        def flag() -> dict:
+            flagged = 0
+            for item in processed["new"]:
+                if item["retracted"]:
+                    continue  # the integrator already raised a retraction flag
+                if item["created"] and (item["design"] or "") in self.NOTABLE:
+                    ctx.flag("emerging-development", item["title"],
+                             f"New {item['design']} on {topic} (published {item['published'] or item['year']}).",
+                             data={"note_id": item["note_id"], "url": item["url"]}, key=f"emerging:{item['note_id']}")
+                    flagged += 1
+            return {"flagged": flagged}
+
+        ctx.stage("flag", "analyzing", "Flagging notable new evidence", flag)
+        state["since"] = utcnow().date().isoformat()
+        return "done"
+
+
+class GapsHandler(Handler):
+    """Find unanswered questions on a topic: what your vault lacks, and what the literature says is unknown."""
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        topic = planner.topic_of(task["request"])
+        question = f"What are the major unanswered questions about {topic}?"
+        answer = ctx.stage("answer", "retrieving", "Searching the literature for open questions",
+                           lambda: answer_question(ctx, question, mode="deep", agent="explorer"))
+        gaps = ctx.stage("gaps", "analyzing", "Recording open questions", lambda: record_gaps(ctx, answer))
+        ctx.stage("verify", "verifying", "Checking the new claims", lambda: verify_notes(ctx, answer["touched"]))
+        ctx.note(f"Recorded {len(gaps.get('open', []))} open question(s) stated by sources, "
+                 f"{len(gaps.get('vault', []))} topic(s) SYNAPSE has no note on, "
+                 f"{len(gaps.get('literature', []))} literature gap(s)")
+        return "done"
+
+
+class ContradictionsHandler(Handler):
+    """Look for conflicting evidence on a topic: re-check your notes' claims, then search for disagreement."""
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        topic = planner.topic_of(task["request"])
+
+        def recheck() -> dict:
+            hits = ctx.app.search.search(topic, limit=12)
+            ids = [h["id"] for h in hits.get("results", []) if h.get("type") in ("concept", "entity", "procedure",
+                                                                                    "note")]
+            return verify_notes(ctx, ids)
+
+        ctx.stage("recheck", "verifying", "Re-checking the claims in your notes on this topic", recheck)
+        question = f"Where does the evidence on {topic} conflict, and what might explain the disagreement?"
+        answer = ctx.stage("answer", "retrieving", "Searching for conflicting evidence",
+                           lambda: answer_question(ctx, question, mode="critical", agent="critic"))
+        ctx.stage("verify", "verifying", "Checking the new claims", lambda: verify_notes(ctx, answer["touched"]))
+        ctx.stage("gaps", "analyzing", "Recording what is still unknown", lambda: record_gaps(ctx, answer))
+        return "done"
+
+
+class VerifyHandler(Handler):
+    """Check the claims in your notes on a topic (or one note) against their sources."""
+
+    def run(self, ctx: TaskContext) -> str:
+        task = ctx.task
+        target = task["origin_ref"]
+
+        def find() -> dict:
+            if target:
+                return {"ids": [target]}
+            topic = planner.topic_of(task["request"])
+            hits = ctx.app.search.search(topic, limit=20)
+            return {"ids": [h["id"] for h in hits.get("results", [])
+                            if h.get("type") in ("concept", "entity", "procedure", "note")]}
+
+        found = ctx.stage("find", "planning", "Finding the notes to check", find)
+        result = ctx.stage("verify", "verifying", "Checking claims against their sources",
+                           lambda: verify_notes(ctx, found["ids"]))
+        ctx.note(f"Checked {result['claims']} claim(s) in {result['notes']} note(s)")
+        return "done"
+
+
+HANDLERS: dict[str, Handler] = {
+    "question": QuestionHandler(), "learn": DecomposeHandler(), "investigate": DecomposeHandler(),
+    "monitor": MonitorHandler(), "gaps": GapsHandler(), "contradictions": ContradictionsHandler(),
+    "verify": VerifyHandler(),
+}
+
+
+def handler_for(kind: str) -> Handler:
+    return HANDLERS.get(kind, HANDLERS["question"])
+
+
+def clean_request(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()

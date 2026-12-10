@@ -26,6 +26,8 @@ dependencies = [
   "beautifulsoup4>=4.12",
   "networkx>=3.2",
   "defusedxml>=0.7",
+  # CPU, memory and battery readings, so background research can wait while the computer is busy (BSD licence)
+  "psutil>=5.9",
   # Operating-system credential store (Windows Credential Manager / macOS Keychain) for API keys
   "keyring>=25",
   # Model Context Protocol: the zero-cost way to use SYNAPSE from Claude Desktop / Claude Code

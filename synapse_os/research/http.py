@@ -57,8 +57,47 @@ def private_scope(active: bool = True):
         PRIVATE_SCOPE.reset(token)
 
 
+class RequestBudget:
+    """How many outside requests a research task may still make. Shared by the threads of one task."""
+
+    def __init__(self, limit: int | None, *, used: int = 0):
+        self.limit = limit
+        self.used = used
+        self.hosts: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def exhausted(self) -> bool:
+        return self.limit is not None and self.used >= self.limit
+
+    def spend(self, host: str) -> None:
+        with self._lock:
+            if self.limit is not None and self.used >= self.limit:
+                raise BudgetExhausted(f"this research task has used all {self.limit} of its outside requests")
+            self.used += 1
+            self.hosts[host] = self.hosts.get(host, 0) + 1
+
+
+# Set while a NOCTURNE task runs: every request that leaves the computer (cache hits do not) is counted against it.
+REQUEST_BUDGET: contextvars.ContextVar[RequestBudget | None] = contextvars.ContextVar("synapse_request_budget",
+                                                                                      default=None)
+
+
+@contextlib.contextmanager
+def request_budget(budget: RequestBudget | None):
+    token = REQUEST_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        REQUEST_BUDGET.reset(token)
+
+
 class NetworkUnavailable(RuntimeError):
     """No route to the service (offline, DNS failure, blocked by a firewall/proxy)."""
+
+
+class BudgetExhausted(NetworkUnavailable):
+    """A research task reached its limit of outside requests (treated like an unreachable source)."""
 
 
 class SourceHTTPError(RuntimeError):
@@ -194,6 +233,9 @@ class PoliteClient:
             self.sentinel.log_transmission(channel="research", destination=host, purpose=purpose, summary=summary,
                                            allowed=False, reason="robots.txt disallows this URL")
             raise RobotsDisallowed(f"robots.txt of {host} disallows fetching this page")
+        budget = REQUEST_BUDGET.get()
+        if budget is not None:
+            budget.spend(host)
         attempt = 0
         while True:
             with self._host_lock(host):

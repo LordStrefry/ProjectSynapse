@@ -61,8 +61,12 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
         app.sentinel.audit(dev.id, "ask-approval", body.conversation_id or "new",
                            f"allow_external_ai={body.allow_external_ai} sensitive_ok={body.sensitive_ok}")
     if not body.stream:
+        def answer():
+            with app.nocturne.interactive():
+                return app.assistant.ask(body.question, **options)
+
         try:
-            return await asyncio.to_thread(app.assistant.ask, body.question, **options)
+            return await asyncio.to_thread(answer)
         except LookupError as exc:
             raise HTTPException(404, "That conversation no longer exists (private conversations end after 12 hours "
                                      "or when SYNAPSE restarts).") from exc
@@ -71,7 +75,8 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
 
     def run():
         try:
-            app.assistant.ask(body.question, on_event=lambda kind, data: events.put((kind, data)), **options)
+            with app.nocturne.interactive():  # background research gives way until this is answered
+                app.assistant.ask(body.question, on_event=lambda kind, data: events.put((kind, data)), **options)
         except LookupError:
             events.put(("error", {"error": "That conversation no longer exists (private conversations end after 12 "
                                            "hours or when SYNAPSE restarts).", "type": "not_found"}))

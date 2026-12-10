@@ -25,7 +25,7 @@ from typing import Callable
 
 from defusedxml import ElementTree as SafeET
 
-from ..util import iso
+from ..util import iso, utcnow
 from .http import PoliteClient
 from .models import SourceRecord, clean_doi
 
@@ -78,6 +78,18 @@ class EuropePMC(Connector):
         data = self.client.get_json(f"{self.BASE}/search", params={
             "query": query, "format": "json", "resultType": "core", "pageSize": limit, "sort": "RELEVANCE"},
             purpose="literature search", summary=query)
+        return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
+
+    def search_recent(self, query: str, since: str, limit: int = 25) -> list[SourceRecord]:
+        """Records on ``query`` first published on or after ``since`` (YYYY-MM-DD), newest first."""
+        since = since[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+            raise ValueError(f"since must be a date (YYYY-MM-DD), not {since!r}")
+        today = utcnow().date().isoformat()
+        data = self.client.get_json(f"{self.BASE}/search", params={
+            "query": f"({query}) AND FIRST_PDATE:[{since} TO {today}]", "format": "json", "resultType": "core",
+            "pageSize": max(1, min(limit, 100)), "sort": "P_PDATE_D desc"},
+            purpose="publication monitoring", summary=f"{query} (since {since})", ttl_hours=6)
         return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
 
     @staticmethod

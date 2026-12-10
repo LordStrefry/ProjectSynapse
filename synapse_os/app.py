@@ -171,6 +171,12 @@ class Synapse:
 
         return JobManager(self)
 
+    @cached_property
+    def nocturne(self):
+        from .nocturne import Nocturne
+
+        return Nocturne(self)
+
     # ------------------------------------------------------------------ lifecycle
     def save_config(self) -> None:
         save_config(self.paths, self.config)
@@ -251,6 +257,8 @@ class Synapse:
             self._watcher = None
         for worker in self._workers:
             worker.join(timeout=3)
+        if "nocturne" in self.__dict__:
+            self.nocturne.stop()
         if "jobs" in self.__dict__:
             self.jobs.shutdown()
         self.db.close()

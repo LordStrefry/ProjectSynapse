@@ -69,6 +69,8 @@ STATE_TABLES: dict[str, str] = {
     "interest_weights": "restore", "review_items": "restore", "ingested_files": "restore",
     "managed_hashes": "restore", "learning_events": "restore", "layout_positions": "restore",
     "ui_state": "restore", "offline_queue": "restore", "quizzes": "restore",
+    "research_tasks": "restore", "research_task_deps": "restore", "research_task_events": "restore",
+    "knowledge_gaps": "restore",
     "audit_log": "log", "transmissions": "log", "provider_usage": "log",
 }
 # Stored without compression: formats that are already compressed.

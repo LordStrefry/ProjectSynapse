@@ -1,7 +1,10 @@
-"""Background maintenance loops started by the server (embeddings, backups, housekeeping, discoveries).
+"""Background loops started by the server: maintenance (embeddings, backups, housekeeping, discoveries) and the
+research queue's scheduler.
 
-Each loop is defensive: failures are logged and retried later, never crash the server.
-None of these loops contacts the internet.
+Each loop is defensive: failures are logged and retried later, never crash the server. The maintenance loops
+never contact the internet. The research queue does, but only for tasks you submitted or approved (or, if you
+chose that autonomy level, follow-up tasks within the limits you set), and only through the logged research
+client, within each task's request budget.
 """
 
 from __future__ import annotations
@@ -60,6 +63,11 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
     threads.append(_loop("discoveries", 1800.0, stop, discoveries))
     # Run one embedding pass soon after startup.
     threading.Timer(1.0, lambda: (not stop.is_set()) and _safe(embed)).start()
+    if app.config.nocturne.enabled:
+        try:
+            app.nocturne.start(stop)
+        except Exception:  # pragma: no cover - the server runs without the research queue
+            log.exception("the research queue could not start")
     return threads
 
 

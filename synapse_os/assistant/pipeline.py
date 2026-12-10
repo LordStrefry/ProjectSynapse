@@ -77,6 +77,11 @@ class AskOptions:
     remember: bool = True                 # integrate durable knowledge into the vault
     allow_external_ai: bool | None = None  # per-request approval for private content (never academic/restricted)
     sensitive_ok: bool = False
+    # Used by the research queue (NOCTURNE): results it already retrieved, and the kind and title of the note that
+    # records the work ("research" notes go to 02 - Research; questions you ask go to 04 - Conversations).
+    prefetched: object | None = None
+    note_type: str = "conversation"
+    note_title: str | None = None
 
 
 @dataclass
@@ -410,8 +415,12 @@ class _Run:
     def _research(self) -> None:
         self.begin("research")
         with private_scope(self.private):
-            result = self.app.research.search(self.q, self.mode.key,
-                                              on_event=lambda kind, data: self.emit("research", {"event": kind, **data}))
+            if self.o.prefetched is not None:
+                result = self.o.prefetched
+            else:
+                result = self.app.research.search(self.q, self.mode.key,
+                                                  on_event=lambda kind, data: self.emit("research",
+                                                                                        {"event": kind, **data}))
             self.research_result = result
             for n, rec in enumerate(result.selected, start=1):
                 entry = self.a.integrator.source_entry(rec, None, n)
@@ -590,6 +599,8 @@ class _Run:
                 return self.app.notes.get_row(self.conv["note_id"])["title"]
             except LookupError:
                 pass
+        if self.o.note_title:
+            return clean_title(self.o.note_title)
         return f"{utcnow().strftime('%Y-%m-%d')} {clean_title(self.extraction.title or ' '.join(self.terms[:8]))}"
 
     def _extract(self) -> None:
@@ -752,7 +763,8 @@ class _Run:
             except LookupError:
                 pass
         summary = self.extraction.summary or f"Asked: {truncate(self.q, 220)}"
-        ref = notes.create(note_type="conversation", title=title, summary=summary,
+        note_type = "research" if self.o.note_type == "research" else "conversation"
+        ref = notes.create(note_type=note_type, title=title, summary=summary,
                            frontmatter={"id": self.cid, "agent": self.agent.key, "mode": self.mode.key,
                                         "conversation": self.cid,
                                         "projects": [self.project["link"]] if self.project else None},

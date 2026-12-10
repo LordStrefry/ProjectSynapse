@@ -57,8 +57,10 @@ class OfflineQueue:
                     questions += 1
                 elif kind == "note":
                     results.append(self._note(device, client_id, item))
+                elif kind == "research":
+                    results.append(self._research(device, client_id, item))
                 else:
-                    raise ValueError("Unknown item kind (expected 'question' or 'note').")
+                    raise ValueError("Unknown item kind (expected 'question', 'research' or 'note').")
             except PermissionError as exc:
                 results.append({"id": client_id, "status": "refused", "error": str(exc)})
             except ValueError as exc:
@@ -150,6 +152,28 @@ class OfflineQueue:
             options["project"] = str(item["project"])[:200]
         return options
 
+    def _research(self, device, client_id: str, item: dict) -> dict:
+        """A research request for the research queue (by default it runs in the next research window)."""
+        from .nocturne.store import TaskError
+
+        if not device.allows("ask"):
+            raise PermissionError("This device is not allowed to submit research.")
+        request = str(item.get("request") or item.get("question") or "").strip()
+        if not 3 <= len(request) <= 4000:
+            raise ValueError("A research request must have between 3 and 4000 characters.")
+        when = item.get("when") or "tonight"
+        try:
+            out = self.app.nocturne.submit(request, kind=item.get("task_kind") or None, when=str(when)[:40],
+                                           level=item.get("level") or None, project=item.get("project") or None,
+                                           origin="phone", origin_ref=device.id)
+        except TaskError as exc:
+            raise ValueError(str(exc)) from exc
+        task = out["task"]
+        self.app.sentinel.audit(device.id, "task-submitted", task["id"], "queued offline: " + request[:180])
+        return self._insert(device, client_id, "research", {"request": request, "captured": _captured(item)},
+                            "queued", {"task_id": task["id"], "state": task["state"], "title": task["title"],
+                                       "duplicate": out["duplicate"], "scheduled_for": task["scheduled_for"]})
+
     def _note(self, device, client_id: str, item: dict) -> dict:
         if not device.allows("write"):
             raise PermissionError("This device is not allowed to create notes.")
@@ -185,6 +209,8 @@ class OfflineQueue:
         if row["kind"] == "question":
             out["question"] = payload.get("question")  # absent for private questions
             out["private"] = bool(payload.get("private"))
+        elif row["kind"] == "research":
+            out["request"] = payload.get("request")
         else:
             out["title"] = payload.get("title")
         return out
