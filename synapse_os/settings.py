@@ -91,6 +91,9 @@ def review_change(key: str, old: Any, new: Any) -> str | None:
         return "Questions that need current information will be researched automatically using free public sources."
     if key == "privacy.keep_audio" and new is True:
         return "Voice recordings will be kept after transcription."
+    if key == "voice.stt" and new == "browser" and old != "browser":
+        return ("Uses the browser's speech recognition. Chrome sends your recordings to Google, and Safari may send "
+                "them to Apple. Whisper on this computer keeps them local.")
     return None
 
 

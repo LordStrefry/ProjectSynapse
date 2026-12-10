@@ -8,10 +8,20 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# Never let a test touch real network services or a real Claude login.
+# Never let a test touch real network services or a real Claude login. Every outside request SYNAPSE makes
+# (research sources, web pages for ingestion, DOI look-ups) goes through the research engine's client, which the
+# app fixture below gives a transport that refuses to connect. Tests that need answers install a mock transport;
+# only the live tests (SYNAPSE_LIVE_TESTS=1) reach the real services.
 os.environ.setdefault("SYNAPSE_TESTING", "1")
 for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
     os.environ.pop(var, None)
+LIVE = bool(os.environ.get("SYNAPSE_LIVE_TESTS"))
+
+
+def _no_network(request):
+    import httpx
+
+    raise httpx.ConnectError(f"tests may not reach {request.url.host}; install a mock transport", request=request)
 
 
 @pytest.fixture()
@@ -34,6 +44,12 @@ def app(tmp_home):
     cfg.providers.ollama.enabled = False  # tests never assume a local model is running
     cfg.backup.enabled = False
     instance = Synapse(home, cfg)
+    if not LIVE:
+        import httpx
+
+        from synapse_os.research import ResearchEngine
+
+        instance.__dict__["research"] = ResearchEngine(instance, transport=httpx.MockTransport(_no_network))
     instance.startup(watch=False, background=False)
     yield instance
     instance.shutdown()

@@ -34,7 +34,7 @@ class Database:
         self.path = str(path)
         self._local = threading.local()
         self._lock = threading.RLock()
-        self._all_connections: list[sqlite3.Connection] = []
+        self._all_connections: list[tuple[threading.Thread, sqlite3.Connection]] = []
 
     # ------------------------------------------------------------------ connections
     def connect(self) -> sqlite3.Connection:
@@ -52,15 +52,25 @@ class Database:
             conn.execute("PRAGMA synchronous = NORMAL")
         self._local.conn = conn
         with self._lock:
-            self._all_connections.append(conn)
+            self._all_connections.append((threading.current_thread(), conn))
         return conn
 
     def close(self) -> None:
+        """Close this thread's connection and those of threads that have ended.
+
+        A connection that another thread is still using is left open: closing it underneath a running query
+        crashes the SQLite module. It is closed when its thread ends, or when the process exits.
+        """
+        me = threading.current_thread()
         with self._lock:
-            for conn in self._all_connections:
-                with contextlib.suppress(Exception):
-                    conn.close()
-            self._all_connections.clear()
+            still_in_use = []
+            for thread, conn in self._all_connections:
+                if thread is me or not thread.is_alive():
+                    with contextlib.suppress(Exception):
+                        conn.close()
+                else:
+                    still_in_use.append((thread, conn))
+            self._all_connections = still_in_use
         self._local = threading.local()
 
     # ------------------------------------------------------------------ helpers

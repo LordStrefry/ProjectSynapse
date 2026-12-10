@@ -37,7 +37,7 @@ dependencies = [
 claude-api = ["anthropic>=2.0,<3"]
 # Better local embeddings without Ollama (downloads a ~30 MB static model on first use)
 embeddings = ["model2vec>=0.4"]
-# Local speech recognition on the desktop (downloads a Whisper model on first use)
+# Local speech recognition on the desktop (download its model once with: synapse voice setup)
 voice = ["faster-whisper>=1.0"]
 # Optical character recognition for scanned PDFs/images (also needs the Tesseract binary)
 ocr = ["pytesseract>=0.3.10", "Pillow>=10"]

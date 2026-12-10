@@ -4,11 +4,12 @@ Read this first when resuming development. Keep it current: it is the hand-off b
 
 ## Where things stand
 
-The backend is built and tested up to document ingestion, backups and export. The other continuity documents named in the
+The backend is built and tested up to document ingestion, backups and export, voice and the offline queue. The other continuity documents named in the
 project brief (README, ARCHITECTURE, IMPLEMENTATION_STATUS, DEVELOPMENT_LOG, SECURITY, DATA_MODEL, …) are
 **not written yet**; they belong to the final documentation phase. Until then this file is the status record.
 
-Implemented and covered by automated tests (`pytest`: 199 passed, 10 live-API tests skipped by default):
+Implemented and covered by automated tests (`pytest`: 209 passed, 10 live-API tests skipped by default; tests cannot reach the network —
+`tests/conftest.py` gives the research client a refusing transport unless `SYNAPSE_LIVE_TESTS=1`):
 
 | Area | Package | Notes |
 |---|---|---|
@@ -21,6 +22,8 @@ Implemented and covered by automated tests (`pytest`: 199 passed, 10 live-API te
 | Web server: pairing, scoped device tokens, CSRF and DNS-rebinding protection, SSE streaming | `server/` | |
 | Document ingestion | `ingest/` | see below |
 | Backups, restore, archives for a new computer, knowledge export | `backup.py`, `export.py` | see below |
+| Voice: push-to-talk transcription (faster-whisper on this computer), Piper or on-device browser voices | `voice.py` | see below |
+| Offline queue: questions and notes captured on the phone while the desktop was off | `offline.py` | see below |
 
 ### Document ingestion (`synapse_os/ingest/`)
 
@@ -59,10 +62,31 @@ Implemented and covered by automated tests (`pytest`: 199 passed, 10 live-API te
   `synapse export`; admin-only API under `/api/backups`, `/api/export`, `/api/downloads/{name}`. Restoring and
   deleting need a single-use confirmation token (409 → repeat with `confirm_token`).
 
+### Voice (`synapse_os/voice.py`, `/api/voice/*`, `synapse voice …`)
+
+- Push-to-talk only. Each recording is one upload, transcribed on this computer by faster-whisper (optional
+  extra `voice`), then deleted unless `privacy.keep_audio` is on (kept recordings can be listed and deleted).
+- The Whisper model is downloaded only by `synapse voice setup`; a voice request never downloads anything.
+  Status reports no speech engine until the model is on disk, so the interface never shows a dead talk button.
+- Browser speech recognition is never chosen automatically (Chrome sends audio to Google, Safari may send it
+  to Apple); choosing it in Settings needs confirmation. The iPhone keyboard's dictation always works.
+- Spoken answers: Piper on this computer (`voice.tts = "piper"`), otherwise the device's own voices.
+  `speech_text()` turns Markdown answers into readable speech (no citation markers, URLs or code).
+- **Untested against a real Whisper model** (Hugging Face is not reachable from the build environment): the
+  calls were checked against the installed faster-whisper 1.2.1 API, and transcription is tested with a stand-in
+  model. Piper is tested with a stand-in program that uses the same `-m`/`-f` command line.
+
+### Offline queue (`synapse_os/offline.py`, `/api/offline/sync`, `/api/offline/queue`)
+
+- The phone sends items it captured while SYNAPSE was unreachable; each has an id made on the phone, so a
+  repeated sync never asks a question twice or creates a note twice. Ids are per device.
+- Questions run as background jobs through the normal pipeline (same cost and privacy rules); at most 20 per
+  sync (the rest are "deferred" and sent next time). Notes are created at once. Per-item scope checks.
+- A private question's text is never written to the queue or the job record.
+
 ## Next steps, in order
 
-1. Voice status object and the offline-queue sync endpoint (`offline_queue` table); optional passphrase
-   encryption for backup archives.
+1. Optional passphrase encryption for backup archives (deferred; archives are documented as unencrypted).
 2. Phase 4: graph service and API (clusters, neighbourhoods, paths, timeline, research subgraph), discovery
    dashboard (approve/dismiss/feedback), review-queue actions, duplicates, flashcards/quizzes, projects.
 3. Phase 7: MCP server for Claude Code, agent workflows, epidemiology calculators, voice (local Whisper/Piper).

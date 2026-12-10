@@ -248,6 +248,54 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_voice(args) -> int:
+    import sys
+
+    from .voice import VoiceUnavailable
+
+    app = _app(args, refresh=False)
+    try:
+        if args.action == "status":
+            status = app.voice.status()
+            if args.json:
+                print(json.dumps(status, indent=2))
+            else:
+                print(f"Voice: {'on' if status['enabled'] else 'off'} ({status['listening']}).")
+                print(f"Speech recognition: {status['stt']['message']}")
+                print(f"Spoken answers: {status['tts']['message']}")
+            return 0
+        if args.action == "setup":
+            print(f"Loading the Whisper '{app.config.voice.whisper_model}' model (downloaded once from Hugging Face "
+                  "if it is not on this computer yet) ...", file=sys.stderr)
+            result = app.voice.setup()
+            print(f"Whisper model '{result['model']}' is ready ({result['seconds']} s). Speech is transcribed on "
+                  "this computer.")
+            return 0
+        if args.action == "recordings":
+            items = app.voice.recordings()
+            if not items:
+                print("No recordings are kept." + ("" if app.config.privacy.keep_audio else
+                                                    " (Recordings are deleted after transcription.)"))
+            for item in items:
+                print(f"{item['name']}  {_size(item['bytes'])}  {(item['transcript'] or '')[:80]}")
+            return 0
+        if args.action == "delete":
+            if not args.name:
+                print("Name the recording to delete (see: synapse voice recordings).", file=sys.stderr)
+                return 2
+            if not app.voice.delete_recording(args.name):
+                print(f"No recording named {args.name}.", file=sys.stderr)
+                return 1
+            print(f"Deleted {args.name}.")
+            return 0
+    except VoiceUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        app.shutdown()
+    return 2
+
+
 def register(sub) -> None:
     p = sub.add_parser("ingest", help="add a document, data file, bibliography, chat export or web page")
     p.add_argument("target", nargs="?", help="file path, http(s) address, or an ingest id with --reprocess")
@@ -291,6 +339,12 @@ def register(sub) -> None:
                    help="limit to these formats (repeatable; default: all)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("voice", help="voice status, download the local speech model, or manage kept recordings")
+    p.add_argument("action", choices=["status", "setup", "recordings", "delete"])
+    p.add_argument("name", nargs="?", help="recording name (for delete)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_voice)
 
     p = sub.add_parser("search", help="hybrid search of the knowledge base (supports type:, domain:, tag: ...)")
     p.add_argument("query", nargs="+")

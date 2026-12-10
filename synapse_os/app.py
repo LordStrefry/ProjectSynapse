@@ -112,6 +112,18 @@ class Synapse:
         return BackupService(self)
 
     @cached_property
+    def voice(self):
+        from .voice import VoiceService
+
+        return VoiceService(self)
+
+    @cached_property
+    def offline(self):
+        from .offline import OfflineQueue
+
+        return OfflineQueue(self)
+
+    @cached_property
     def jobs(self):
         from .jobs import JobManager
 

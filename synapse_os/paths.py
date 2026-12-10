@@ -91,6 +91,11 @@ class AppPaths:
         return self.home / "audio"
 
     @property
+    def models_dir(self) -> Path:
+        """Downloaded local models (for example the Whisper speech model)."""
+        return self.home / "models"
+
+    @property
     def exports_dir(self) -> Path:
         """Exports and backup archives prepared for download (removed after a day)."""
         return self.home / "exports"

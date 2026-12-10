@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_for_futures
 from typing import Any, Callable
 
 from .util import dumps, iso, loads, new_id
@@ -26,6 +27,7 @@ class JobManager:
         self.db = app.db
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="synapse-job")
         self._lock = threading.Lock()
+        self._running: set[Future] = set()
         self.db.execute("UPDATE jobs SET status = 'interrupted', finished = ?, error = 'SYNAPSE was stopped while this "
                         "job was running' WHERE status IN ('queued', 'running')", (iso(),))
 
@@ -35,8 +37,15 @@ class JobManager:
         self.db.execute("INSERT INTO jobs(id, kind, status, progress, message, created, params) VALUES(?,?,?,?,?,?,?)",
                         (job_id, kind, "queued", 0.0, message, iso(), dumps(params or {})))
         self._publish(job_id)
-        self._pool.submit(self._run, job_id, func)
+        future = self._pool.submit(self._run, job_id, func)
+        with self._lock:
+            self._running.add(future)
+        future.add_done_callback(self._finished)
         return job_id
+
+    def _finished(self, future: Future) -> None:
+        with self._lock:
+            self._running.discard(future)
 
     def run_inline(self, kind: str, func: Callable[[Progress], Any], *, params: dict | None = None) -> dict:
         """Run a job synchronously (CLI and tests) while still recording it."""
@@ -87,5 +96,13 @@ class JobManager:
         rows = self.db.query(sql, ((kind, limit) if kind else (limit,)))
         return [self.get(r["id"]) for r in rows]
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Stop accepting jobs, cancel queued ones and give running ones ``timeout`` seconds to finish.
+
+        A job still running after that is left to the process exit; it is marked "interrupted" on the next start.
+        """
         self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            running = [f for f in self._running if not f.done()]
+        if running and timeout > 0:
+            wait_for_futures(running, timeout=timeout)

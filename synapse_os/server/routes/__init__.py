@@ -1,5 +1,6 @@
 """API route modules. Every route declares the device permission (scope) it needs."""
 
-from . import ask, auth, backups, ingest, memory, notes, system
+from . import ask, auth, backups, ingest, memory, notes, offline, system, voice
 
-ROUTERS = [auth.router, system.router, ask.router, notes.router, memory.router, ingest.router, backups.router]
+ROUTERS = [auth.router, system.router, ask.router, notes.router, memory.router, ingest.router, backups.router,
+           voice.router, offline.router]
