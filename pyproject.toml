@@ -56,7 +56,8 @@ synapse = "synapse_os.cli:main"
 include = ["synapse_os*"]
 
 [tool.setuptools.package-data]
-synapse_os = ["db/migrations/*.sql", "static/**/*", "vault/templates/*.md", "assets/*"]
+synapse_os = ["db/migrations/*.sql", "static/**/*", "vault/templates/*.md", "assets/*", "genesis/curricula/*.yaml",
+              "genesis/curricula/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
