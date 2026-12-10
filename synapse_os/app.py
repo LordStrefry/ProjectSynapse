@@ -82,6 +82,24 @@ class Synapse:
         return ResearchEngine(self)
 
     @cached_property
+    def claims(self):
+        from .cortex.service import ClaimService
+
+        return ClaimService(self)
+
+    @cached_property
+    def genesis(self):
+        from .genesis import Genesis
+
+        return Genesis(self)
+
+    @cached_property
+    def cortex(self):
+        from .cortex.workflow import CortexService
+
+        return CortexService(self)
+
+    @cached_property
     def memory(self):
         from .knowledge.memory import MemoryService
 
@@ -97,13 +115,23 @@ class Synapse:
     def search(self):
         from .search import SearchService
 
-        return SearchService(self.db, self.config)
+        service = SearchService(self.db, self.config)
+        # Imported books are searched too, once any has been imported (a search never creates the library).
+        service.library = lambda: self.library if (self.paths.library_dir / "library.db").exists() else None
+        return service
 
     @cached_property
     def ingest(self):
         from .ingest import IngestService
 
         return IngestService(self)
+
+    @cached_property
+    def library(self):
+        """Large documents (textbooks), imported in the background and searchable by page."""
+        from .library.service import LibraryService
+
+        return LibraryService(self)
 
     @cached_property
     def backups(self):
@@ -164,6 +192,19 @@ class Synapse:
         from .jobs import JobManager
 
         return JobManager(self)
+
+    @cached_property
+    def remote(self):
+        """Tailscale's state for access from your other devices (read in the background, never per request)."""
+        from .remote import RemoteMonitor
+
+        return RemoteMonitor(lambda: self.config.server.port)
+
+    @cached_property
+    def nocturne(self):
+        from .nocturne import Nocturne
+
+        return Nocturne(self)
 
     # ------------------------------------------------------------------ lifecycle
     def save_config(self) -> None:
@@ -245,6 +286,10 @@ class Synapse:
             self._watcher = None
         for worker in self._workers:
             worker.join(timeout=3)
+        if "nocturne" in self.__dict__:
+            self.nocturne.stop()
         if "jobs" in self.__dict__:
             self.jobs.shutdown()
+        if "library" in self.__dict__:
+            self.library.close()
         self.db.close()

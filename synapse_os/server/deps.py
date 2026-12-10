@@ -12,6 +12,36 @@ from .auth import Device
 COOKIE_NAME = "synapse_session"
 
 
+def public_base(request: Request, core) -> tuple[str, str]:
+    """The address another device should open to reach SYNAPSE, and how it was chosen.
+
+    "configured": ``server.public_base_url``; "this-address": the address this request arrived on (from another
+    device, or through Tailscale Serve); "tailscale": this computer's Tailscale Serve address, offered when you are
+    using SYNAPSE on the computer itself; "local": only this computer can use it (Tailscale Serve is not set up)."""
+    from .security import LOOPBACK_NAMES, forwarded_host, is_loopback_peer, split_host
+
+    configured = core.config.server.public_base_url
+    if configured:
+        return configured.rstrip("/"), "configured"
+    peer = request.client.host if request.client else ""
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    host = forwarded_host(headers, peer) or request.headers.get("host", "")
+    name, port = split_host(host)
+    name = name.rstrip(".")
+    status = core.remote.cached()
+    trusted = status.trusted_hosts() if status is not None else set()
+    proto = headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() if is_loopback_peer(peer) else ""
+    if name and name not in LOOPBACK_NAMES:
+        if request.url.scheme == "https" or proto == "https" or (name in trusted and port in ("", "443")):
+            scheme = "https"
+        else:
+            scheme = request.url.scheme
+        return f"{scheme}://{host}", "this-address"
+    if status is not None and status.url:
+        return status.url.rstrip("/"), "tailscale"
+    return str(request.base_url).rstrip("/"), "local"
+
+
 def core(request: Request):
     return request.app.state.core
 

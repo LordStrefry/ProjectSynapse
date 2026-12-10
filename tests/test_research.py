@@ -118,6 +118,13 @@ def test_design_keywords(abstract, expected):
      "case-control", "publication type 'observational study'; keywords in title/abstract"),
     ("Risk factors for severe dengue", "Data from two hospitals were analysed.", ["Observational Study"],
      "observational", "publication type 'observational study'"),
+    # "Review" is a generic article type (OpenAlex, Crossref); the text says when it is a meta-analysis.
+    ("Meta-Analysis of Dengue Severity during Infection by Different Dengue Virus Serotypes", "", ["review"],
+     "meta-analysis", "publication type 'review'; keywords in title/abstract"),
+    # A title that names the animal settles it, even when the abstract mentions patients.
+    ("Secondary cross infection with dengue virus serotype 2/3 aggravates vascular leakage in BALB/c mice",
+     "Severe dengue in patients is linked to secondary infection; we infected mice sequentially.", [], "animal",
+     "keywords in title/abstract"),
 ])
 def test_design_reviews_and_observational_types(title, abstract, types, expected, basis):
     rec = assess(SourceRecord(title=title, provider="test", abstract=abstract, publication_types=types))

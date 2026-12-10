@@ -123,7 +123,7 @@ _DOMAINS = [
     _d("religion", "Religion", "humanities-social", ["religion", "religious", "theology", "faith", "church", "scripture", "spiritual"]),
     _d("linguistics", "Linguistics", "humanities-social", ["linguistics", "language", "grammar", "syntax", "semantics", "phonology", "etymology"]),
     # ------------------------------------------------------------------ personal & professional
-    _d("education", "Education", "personal-professional", ["education", "course", "lecture", "exam", "study", "studying", "learning", "curriculum", "homework", "assignment", "syllabus", "yale", "graduate school"]),
+    _d("education", "Education", "personal-professional", ["education", "course", "lecture", "exam", "study", "studying", "learning", "curriculum", "homework", "assignment", "syllabus", "university", "graduate school"]),
     _d("career-development", "Career Development", "personal-professional", ["career", "job", "resume", "cv", "interview", "networking", "internship", "promotion", "certification", "cic", "professional development"]),
     _d("professional-skills", "Professional Skills", "personal-professional", ["communication", "presentation", "leadership", "management", "negotiation", "teamwork", "public speaking"]),
     _d("personal-finance", "Personal Finance", "personal-professional", ["budget", "savings", "investment", "retirement", "loan", "credit score", "personal finance", "taxes"]),

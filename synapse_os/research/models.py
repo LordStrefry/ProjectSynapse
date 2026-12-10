@@ -196,3 +196,11 @@ class SourceRecord:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SourceRecord":
+        """Rebuild a record saved with :meth:`to_dict` (unknown keys are ignored)."""
+        from dataclasses import fields as dc_fields
+
+        names = {f.name for f in dc_fields(cls)}
+        return cls(**{k: v for k, v in (data or {}).items() if k in names})

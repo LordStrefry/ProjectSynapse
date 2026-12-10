@@ -604,6 +604,8 @@ class SynapseTools:
         for note_id, specs in grouped.items():
             rep = integ.add_claims(note_id, specs, sources_by_n=by_n, by=BY, origin_link=conv_link)
             report["claims_added"] += len(rep["added"])
+            report["claims_supported"] = report.get("claims_supported", 0) + sum(
+                1 for e in rep["added"] if e.get("status") == "source-supported")
             report["review"] += len(rep["review"])
         for r in relations:
             src, dst = target(str(r.get("source") or "")), target(str(r.get("target") or ""))
@@ -642,7 +644,11 @@ class SynapseTools:
         if report["concepts"]:
             lines.append("Concept notes: " + ", ".join(
                 f"{c['title']} ({'new' if c['created'] else 'existing'})" for c in report["concepts"]))
-        lines.append(f"Claims added: {report['claims_added']} (status ai-generated until the user verifies them).")
+        supported = report.get("claims_supported", 0)
+        lines.append(f"Claims added: {report['claims_added']}"
+                     + (f" ({supported} stated in the text of a cited source, so source-supported; the rest stay "
+                        "ai-generated until checked)." if supported else
+                        " (status ai-generated: no cited source's text states them, or none was cited)."))
         if report["relations"]:
             lines.append("Relationships: " + "; ".join(report["relations"]))
         if report["review"]:

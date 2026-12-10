@@ -1,7 +1,10 @@
-"""Background maintenance loops started by the server (embeddings, backups, housekeeping, discoveries).
+"""Background loops started by the server: maintenance (embeddings, backups, housekeeping, discoveries) and the
+research queue's scheduler.
 
-Each loop is defensive: failures are logged and retried later, never crash the server.
-None of these loops contacts the internet.
+Each loop is defensive: failures are logged and retried later, never crash the server. The maintenance loops
+never contact the internet. The research queue does, but only for tasks you submitted or approved (or, if you
+chose that autonomy level, follow-up tasks within the limits you set), and only through the logged research
+client, within each task's request budget.
 """
 
 from __future__ import annotations
@@ -54,12 +57,24 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
             app.curation.find_duplicates(flag=True)
             app.db.set_meta("discovery_epoch", epoch)
 
+    def remote():
+        # Read-only: `tailscale status` and `tailscale serve status`, so other devices' requests are recognised.
+        app.remote.refresh()
+
+    threading.Thread(target=app.remote._safe_refresh, name="synapse-remote-check", daemon=True).start()
+    threads.append(_loop("remote", 120.0, stop, remote))
     threads.append(_loop("embeddings", 5.0, stop, embed))
     threads.append(_loop("housekeeping", 3600.0, stop, housekeeping))
     threads.append(_loop("backups", 600.0, stop, backups))
     threads.append(_loop("discoveries", 1800.0, stop, discoveries))
     # Run one embedding pass soon after startup.
     threading.Timer(1.0, lambda: (not stop.is_set()) and _safe(embed)).start()
+    try:
+        # Document imports are not research: they run even when the research queue is switched off.
+        app.nocturne.start(stop, queues=None if app.config.nocturne.enabled else ("ingest",))
+        threading.Timer(2.0, lambda: (not stop.is_set()) and _safe(app.library.recover)).start()
+    except Exception:  # pragma: no cover - the server runs without the research queue
+        log.exception("the research queue could not start")
     return threads
 
 

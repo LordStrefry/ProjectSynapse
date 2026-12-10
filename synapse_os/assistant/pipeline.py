@@ -77,6 +77,14 @@ class AskOptions:
     remember: bool = True                 # integrate durable knowledge into the vault
     allow_external_ai: bool | None = None  # per-request approval for private content (never academic/restricted)
     sensitive_ok: bool = False
+    # Used by the research queue (NOCTURNE): results it already retrieved, and the kind and title of the note that
+    # records the work ("research" notes go to 02 - Research; questions you ask go to 04 - Conversations).
+    prefetched: object | None = None
+    note_type: str = "conversation"
+    note_title: str | None = None
+    # Used by CORTEX: called after retrieval and research, before the answer is written, with the sources and notes
+    # found. It may return an evidence appraisal (computed by SYNAPSE) that is shown to the model with the sources.
+    before_synthesis: Callable[[dict], str | None] | None = None
 
 
 @dataclass
@@ -118,7 +126,8 @@ class _Run:
         self.entries: list[dict] = []
         self.note_items: list[dict] = []
         self.knowledge: dict = {"conversation_note": None, "sources": [], "concepts": [], "claims_added": 0,
-                                "relations": [], "mentions": [], "review_items": 0, "extraction": None, "dropped": []}
+                                "claims": [], "relations": [], "mentions": [], "review_items": 0, "extraction": None,
+                                "dropped": []}
         self.follow_ups: list[dict] = []
         self.memory_suggestions: list[dict] = []
         self.withheld_private = 0
@@ -341,8 +350,17 @@ class _Run:
                 it["why"] = ["project"]
         for note in bundle["notes"]:
             it = item_for(note["id"], note["title"], note["type"], note["path"], note.get("privacy"), note.get("status"))
-            texts = [p["text"] for p in note.get("passages") or []] or [note.get("snippet") or note.get("summary") or ""]
-            it["parts"].extend(truncate(t, 900) for t in texts if t)
+            found = note.get("passages") or []
+            plain = [p["text"] for p in found if not p.get("page_name")]
+            if not found:
+                plain = [note.get("snippet") or note.get("summary") or ""]
+            it["parts"].extend(truncate(t, 900) for t in plain if t)
+            for page in (p for p in found if p.get("page_name")):  # pages of an imported book, named as printed
+                where = page["page_name"] + (f", {page['section']}" if page.get("section") else "")
+                text = truncate(page["text"], 900)
+                it["parts"].append(f"From {where}: {text}")
+                it.setdefault("page_parts", []).append(it["parts"][-1])
+                it.setdefault("page_passages", []).append({"page_name": page["page_name"], "text": text})
             it["why"] = list(dict.fromkeys([*it["why"], *(r.get("kind") for r in note.get("reasons", []))]))
         for claim in bundle["claims"]:
             if self.privacy_max and privacy_rank(claim.get("privacy")) > privacy_rank(self.privacy_max):
@@ -373,7 +391,9 @@ class _Run:
             parts = list(dict.fromkeys(p for p in it["parts"] if p))
             if not parts:
                 continue
-            note_items.append({**it, "n": len(note_items) + 1, "text": "\n".join(parts)})
+            plain = [p for p in parts if p not in it.get("page_parts", [])]
+            note_items.append({**it, "n": len(note_items) + 1, "text": "\n".join(parts),
+                               "plain_text": "\n".join(plain)})
         self.note_items = note_items
         self.context_privacy = self.base_privacy
         for it in note_items:
@@ -410,8 +430,12 @@ class _Run:
     def _research(self) -> None:
         self.begin("research")
         with private_scope(self.private):
-            result = self.app.research.search(self.q, self.mode.key,
-                                              on_event=lambda kind, data: self.emit("research", {"event": kind, **data}))
+            if self.o.prefetched is not None:
+                result = self.o.prefetched
+            else:
+                result = self.app.research.search(self.q, self.mode.key,
+                                                  on_event=lambda kind, data: self.emit("research",
+                                                                                        {"event": kind, **data}))
             self.research_result = result
             for n, rec in enumerate(result.selected, start=1):
                 entry = self.a.integrator.source_entry(rec, None, n)
@@ -498,14 +522,32 @@ class _Run:
         status_report = self._status_report() if self.agent.key == "sentinel" else None
         self.briefing = self._agent_briefing()
         calculators = self._calculators()
+        appraisal = None
+        if self.o.before_synthesis is not None:
+            try:
+                appraisal = self.o.before_synthesis({
+                    "entries": self.entries, "notes": self.note_items, "research": self.research_result,
+                    "do_research": self.do_research, "research_reason": self.research_reason, "private": self.private,
+                    "mode": self.mode.key, "agent": self.agent.key})
+            except Exception:  # noqa: BLE001 - an appraisal problem must not stop the answer
+                log.exception("evidence appraisal failed")
         system = prompts.system_prompt(self.agent, self.mode, self.level, has_sources=bool(self.entries),
                                        has_notes=bool(self.note_items))
         user = prompts.user_prompt(self.q, notes=notes_text, sources=sources_text,
                                    history=prompts.history_block(self.history),
                                    status_report=status_report, missing=missing,
                                    briefing=(self.agent.name, self.briefing) if self.briefing else None,
-                                   calculators=prompts.calculators_block(calculators) if calculators else None)
-        passages = [{"text": it["text"], "ref": f"[N{it['n']}]"} for it in self.note_items]
+                                   calculators=prompts.calculators_block(calculators) if calculators else None,
+                                   appraisal=appraisal)
+        passages = []
+        for it in self.note_items:
+            if it.get("page_passages"):  # an imported book: each quoted passage names its page
+                passages += [{"text": pp["text"], "ref": f"[N{it['n']}] ({pp['page_name']})"}
+                             for pp in it["page_passages"]]
+                if it.get("plain_text"):
+                    passages.append({"text": it["plain_text"], "ref": f"[N{it['n']}]"})
+            else:
+                passages.append({"text": it["text"], "ref": f"[N{it['n']}]"})
         passages += [{"text": f"{e['title']}. {e.get('abstract') or ''}", "ref": f"[{e['n']}]"} for e in self.entries]
         if status_report:
             passages.append({"text": status_report.replace("\n", ". "), "ref": ""})
@@ -590,6 +632,8 @@ class _Run:
                 return self.app.notes.get_row(self.conv["note_id"])["title"]
             except LookupError:
                 pass
+        if self.o.note_title:
+            return clean_title(self.o.note_title)
         return f"{utcnow().strftime('%Y-%m-%d')} {clean_title(self.extraction.title or ' '.join(self.terms[:8]))}"
 
     def _extract(self) -> None:
@@ -692,6 +736,11 @@ class _Run:
             for note_id, claims in grouped.items():
                 rep = integ.add_claims(note_id, claims, sources_by_n=by_n, by=by, origin_link=conv_link)
                 self.knowledge["claims_added"] += len(rep["added"])
+                for entry in rep["added"]:
+                    self.knowledge["claims"].append({"note_id": note_id, "block_id": entry["block_id"],
+                                                     "text": entry["text"], "verdict": entry["verdict"],
+                                                     "status": entry["status"], "sources": entry["sources"],
+                                                     "certainty": entry.get("certainty")})
                 self.knowledge["review_items"] += len(rep["review"])
                 if not rep["added"]:
                     continue
@@ -752,7 +801,8 @@ class _Run:
             except LookupError:
                 pass
         summary = self.extraction.summary or f"Asked: {truncate(self.q, 220)}"
-        ref = notes.create(note_type="conversation", title=title, summary=summary,
+        note_type = "research" if self.o.note_type == "research" else "conversation"
+        ref = notes.create(note_type=note_type, title=title, summary=summary,
                            frontmatter={"id": self.cid, "agent": self.agent.key, "mode": self.mode.key,
                                         "conversation": self.cid,
                                         "projects": [self.project["link"]] if self.project else None},
@@ -852,7 +902,9 @@ class _Run:
             "mode": self.mode.key, "level": self.level, "steps": [s.as_dict() for s in self.steps.values()],
             "attribution": r.attribution(), "warnings": self.warnings,
             "sources": [{k: v for k, v in e.items() if k not in ("record", "abstract", "full_text")} for e in self.entries],
-            "notes_used": [{k: it[k] for k in ("n", "id", "title", "type", "path", "status")} for it in self.note_items],
+            "notes_used": [{**{k: it[k] for k in ("n", "id", "title", "type", "path", "status")},
+                            **({"pages": [pp["page_name"] for pp in it["page_passages"]]}
+                               if it.get("page_passages") else {})} for it in self.note_items],
             "citations": {"sources": self.report.used_sources, "notes": self.report.used_notes,
                           "removed": self.report.removed, "unknown_identifiers": self.report.unknown_identifiers},
             "segments": self.report.stats(), "knowledge": self.knowledge, "follow_ups": self.follow_ups,

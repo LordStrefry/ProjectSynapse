@@ -1,0 +1,30 @@
+# Cross-disciplinary links between curriculum concepts. Each is structural (one concept is learned before another),
+# methodological (an application of) or topical (an analogy). None of them is a causal claim.
+links:
+  # Quantum mechanics → molecular bonding → organic chemistry → protein structure → enzyme kinetics → metabolism →
+  # cellular physiology → immunology → infectious disease epidemiology
+  - {from: Quantum mechanics, rel: prerequisite_for, to: Molecular orbital theory, why: "Molecular orbitals are solutions of the Schrödinger equation for molecules."}
+  - {from: Molecular orbital theory, rel: prerequisite_for, to: Covalent bond, why: "Bonding theory explains why atoms share electrons."}
+  - {from: Covalent bond, rel: prerequisite_for, to: Organic chemistry, why: "Organic chemistry is the chemistry of carbon's covalent bonds."}
+  - {from: Organic chemistry, rel: prerequisite_for, to: Protein structure, why: "Proteins are organic polymers of amino acids."}
+  - {from: Protein structure, rel: prerequisite_for, to: Enzyme kinetics, why: "An enzyme's rate depends on the structure of its active site."}
+  - {from: Enzyme kinetics, rel: prerequisite_for, to: Metabolism, why: "Metabolic pathways are sequences of enzyme-catalysed reactions."}
+  - {from: Metabolism, rel: prerequisite_for, to: Cell physiology, why: "Cells run on metabolic energy and building blocks."}
+  - {from: Cell physiology, rel: prerequisite_for, to: Adaptive immune system, why: "Immune responses are carried out by specialised cells."}
+  - {from: Adaptive immune system, rel: prerequisite_for, to: Infectious disease epidemiology, why: "Immunity shapes who can be infected and how infection spreads."}
+  # Mathematics applied across the sciences
+  - {from: Ordinary differential equation, rel: prerequisite_for, to: SIR model, why: "The SIR model is a system of ordinary differential equations."}
+  - {from: SIR model, rel: analogous_to, to: Predator–prey dynamics, why: "Both describe interacting populations with mass-action terms."}
+  - {from: Logistic function, rel: analogous_to, to: Carrying capacity, why: "Logistic growth saturates at the carrying capacity."}
+  - {from: Bayes' theorem, rel: prerequisite_for, to: Positive predictive value, why: "The predictive value of a test follows from Bayes' theorem."}
+  - {from: Logistic regression, rel: application_of, to: Odds ratio, why: "Logistic regression coefficients are log odds ratios."}
+  - {from: Survival analysis, rel: application_of, to: Cohort study, why: "Cohort follow-up data are analysed with survival methods."}
+  - {from: Radioactive decay, rel: analogous_to, to: Pharmacokinetics, why: "First-order elimination follows the same exponential law as decay."}
+  - {from: Half-life, rel: prerequisite_for, to: Radiometric dating, why: "Radiometric ages are computed from half-lives."}
+  - {from: Band gap, rel: prerequisite_for, to: Photovoltaic effect, why: "Light must exceed the band gap to free charge carriers."}
+  - {from: Polymer, rel: prerequisite_for, to: Fused filament fabrication, why: "Filament printers melt and lay down thermoplastic polymers."}
+  - {from: Extremophile, rel: relevant_to, to: Planetary habitability, why: "Extremophiles set the known limits for habitable conditions."}
+  - {from: Radioresistance, rel: relevant_to, to: Panspermia, why: "Survival of radiation bears on whether microbes could survive in space."}
+  - {from: Antibody-dependent enhancement, rel: relevant_to, to: Vaccine efficacy, why: "Enhancement is a safety consideration for dengue vaccines."}
+  - {from: Neural network (machine learning), rel: analogous_to, to: Nervous system, why: "Artificial neural networks were loosely inspired by neurons."}
+  - {from: Knowledge graph, rel: application_of, to: Graph (abstract data type), why: "A knowledge graph is a labelled graph data structure."}

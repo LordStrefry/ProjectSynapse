@@ -1,0 +1,101 @@
+id: chemistry
+title: Chemistry
+aliases: [chemistry, chemical sciences]
+domains: [chemistry, pharmacology]
+summary: >
+  Matter and its transformations: atoms and bonding, general, organic, inorganic, analytical and physical
+  chemistry, biochemistry, pharmacology and medicinal chemistry.
+references:
+  - {title: "Chemistry 2e", publisher: OpenStax}
+  - {title: "Organic Chemistry", publisher: OpenStax}
+  - {title: "Biochemistry Free For All", publisher: "Ahern, Rajagopal and Tan (open textbook)"}
+  - {title: "3.091 Introduction to Solid-State Chemistry", publisher: MIT OpenCourseWare}
+units:
+  - id: chem.atoms
+    title: Atoms and the periodic table
+    level: introductory
+    area: General chemistry
+    concepts: [Atom, Chemical element, Periodic table, Electron configuration, Isotope, "Mole (unit)|Mole", Chemical bond]
+    equations: ["n = m / M (amount = mass / molar mass)"]
+  - id: chem.general
+    title: Reactions, equilibrium and solutions
+    level: undergraduate
+    area: General chemistry
+    concepts: [Stoichiometry, Chemical equilibrium, Acid–base reaction, pH, Redox, Ideal gas law, Concentration]
+    equations: ["P·V = n·R·T", "pH = -log10[H+]", "K = [C]^c·[D]^d / ([A]^a·[B]^b)"]
+    requires: [chem.atoms, math.algebra]
+  - id: chem.bonding
+    title: Chemical bonding and molecular structure
+    level: undergraduate
+    area: General chemistry
+    concepts: [Covalent bond, Ionic bonding, Electronegativity, VSEPR theory, Orbital hybridisation, Intermolecular force, Hydrogen bond]
+    requires: [chem.atoms]
+  - id: chem.organic
+    title: Organic chemistry
+    level: undergraduate
+    area: Organic chemistry
+    concepts: [Organic chemistry, Functional group, Isomer, Stereochemistry, Chirality, Nucleophile, Electrophile, Reaction mechanism, Nucleophilic substitution, Elimination reaction]
+    requires: [chem.bonding]
+  - id: chem.biochemistry
+    title: Biochemistry
+    level: undergraduate
+    area: Biochemistry
+    concepts: [Amino acid, Protein structure, Enzyme, Enzyme kinetics, Michaelis–Menten kinetics, Metabolism, Glycolysis, Citric acid cycle, Oxidative phosphorylation, Lipid, Carbohydrate, Nucleic acid]
+    equations: ["v = Vmax·[S] / (Km + [S])", "ΔG = ΔG° + R·T·ln(Q)"]
+    terms: [substrate, active site, cofactor, allosteric regulation, ATP]
+    requires: [chem.organic, bio.cell]
+  - id: chem.physical
+    title: Physical chemistry
+    level: advanced-undergraduate
+    area: Physical chemistry
+    concepts: [Chemical thermodynamics, Gibbs free energy, Entropy, Chemical kinetics, Rate equation, Arrhenius equation, Equilibrium constant]
+    equations: ["ΔG = ΔH - T·ΔS", "k = A·exp(-Ea / (R·T))"]
+    requires: [chem.general, math.calculus]
+  - id: chem.quantum
+    title: Quantum chemistry and spectroscopy
+    level: advanced-undergraduate
+    area: Physical chemistry
+    concepts: [Quantum chemistry, Molecular orbital theory, Valence bond theory, Spectroscopy, Nuclear magnetic resonance spectroscopy, Infrared spectroscopy]
+    requires: [phys.quantum, chem.bonding]
+  - id: chem.organic-advanced
+    title: Advanced organic chemistry
+    level: advanced-undergraduate
+    area: Organic chemistry
+    concepts: [Aromaticity, Carbonyl group, Polymerization, Organic synthesis, Mass spectrometry]
+    requires: [chem.organic]
+  - id: chem.inorganic
+    title: Inorganic chemistry
+    level: advanced-undergraduate
+    area: Inorganic chemistry
+    concepts: [Coordination complex, "Ligand", Crystal field theory, Transition metal, Organometallic chemistry, Bioinorganic chemistry]
+    requires: [chem.bonding]
+  - id: chem.analytical
+    title: Analytical chemistry
+    level: advanced-undergraduate
+    area: Analytical chemistry
+    concepts: [Chromatography, Mass spectrometry, Spectrophotometry, Beer–Lambert law, Titration, Calibration curve, Detection limit]
+    equations: ["A = ε·l·c"]
+    requires: [chem.general, math.statistics]
+  - id: chem.pharmacology
+    title: Pharmacology
+    level: graduate
+    area: Pharmacology
+    concepts: [Pharmacokinetics, Pharmacodynamics, "Receptor (biochemistry)|Drug receptor", Dose–response relationship, "Biological half-life|Half-life (pharmacology)", Bioavailability, Therapeutic index]
+    equations: ["C(t) = C0·exp(-k·t)", "t½ = ln(2) / k"]
+    requires: [chem.biochemistry, bio.physiology]
+  - id: chem.medicinal
+    title: Medicinal chemistry
+    level: graduate
+    area: Medicinal chemistry
+    concepts: [Structure–activity relationship, Lead compound, Drug design, Pharmacophore, "Lipinski's rule of five", Prodrug]
+    requires: [chem.organic-advanced, chem.pharmacology]
+  - id: chem.research
+    title: Research frontiers in chemistry
+    level: research
+    area: Research
+    concepts: [Computational chemistry, Catalysis, Protein folding]
+    open:
+      - How biological homochirality originated
+      - How to design selective catalysts from first principles
+      - How to predict protein dynamics and function, not only structure, from sequence
+    requires: [chem.quantum, chem.medicinal]

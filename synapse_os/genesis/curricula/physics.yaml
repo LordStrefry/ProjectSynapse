@@ -1,0 +1,94 @@
+id: physics
+title: Physics
+aliases: [physics]
+domains: [physics, astronomy, nuclear-science]
+summary: >
+  Matter, energy and their interactions: mechanics, thermodynamics, electromagnetism, waves and optics, fluids,
+  quantum mechanics, relativity, nuclear physics and astrophysics.
+references:
+  - {title: "University Physics, Volumes 1-3", publisher: OpenStax}
+  - {title: "The Feynman Lectures on Physics", publisher: "Feynman, Leighton and Sands (free edition online)"}
+units:
+  - id: phys.mechanics
+    title: Motion, force and energy
+    level: introductory
+    area: Classical mechanics
+    topics: [mechanics]
+    concepts: ["Newton's laws of motion", Force, Momentum, "Energy", "Work (physics)|Work", Conservation of energy, Kinematics]
+    equations: ["F = m·a", "p = m·v", "Ek = ½·m·v^2"]
+    requires: [math.algebra]
+  - id: phys.mechanics-advanced
+    title: Rotation, oscillation and gravitation
+    level: undergraduate
+    area: Classical mechanics
+    topics: [mechanics]
+    concepts: [Rotation, Angular momentum, Simple harmonic motion, "Newton's law of universal gravitation", Torque, Lagrangian mechanics]
+    equations: ["F = G·m1·m2 / r^2", "τ = I·α"]
+    requires: [phys.mechanics, math.calculus]
+  - id: phys.thermodynamics
+    title: Thermodynamics and statistical mechanics
+    level: undergraduate
+    area: Thermodynamics
+    concepts: [Temperature, Heat, Laws of thermodynamics, Entropy, Heat engine, Statistical mechanics, Boltzmann distribution]
+    equations: ["ΔU = Q - W", "S = kB·ln(Ω)"]
+    requires: [phys.mechanics]
+  - id: phys.electromagnetism
+    title: Electricity and magnetism
+    level: undergraduate
+    area: Electromagnetism
+    concepts: [Electric charge, Electric field, "Coulomb's law", Electric potential, Electric current, Magnetic field, Electromagnetic induction, "Maxwell's equations", Electromagnetic radiation]
+    equations: ["F = k·q1·q2 / r^2", "V = I·R"]
+    requires: [phys.mechanics, math.calculus]
+  - id: phys.optics
+    title: Waves and optics
+    level: undergraduate
+    area: Optics
+    concepts: ["Wave", "Wave interference|Interference", Diffraction, Refraction, "Snell's law", "Polarization (waves)|Polarization", "Lens"]
+    equations: ["n1·sin(θ1) = n2·sin(θ2)", "c = f·λ"]
+    requires: [phys.electromagnetism]
+  - id: phys.fluids
+    title: Fluid dynamics
+    level: advanced-undergraduate
+    area: Fluid dynamics
+    concepts: [Pressure, Buoyancy, "Bernoulli's principle", Viscosity, Reynolds number, Laminar flow, Turbulence, Navier–Stokes equations]
+    equations: ["Re = ρ·v·L / μ"]
+    requires: [phys.mechanics-advanced, math.multivariable]
+  - id: phys.quantum
+    title: Quantum mechanics
+    level: advanced-undergraduate
+    area: Quantum mechanics
+    topics: [quantum physics]
+    concepts: [Quantum mechanics, Wave–particle duality, Schrödinger equation, Wave function, Uncertainty principle, "Energy level", Quantum tunnelling, "Spin (physics)|Spin"]
+    equations: ["E = h·f", "Δx·Δp ≥ ħ/2", "iħ·∂ψ/∂t = Ĥψ"]
+    requires: [phys.mechanics-advanced, math.linear-algebra, math.differential-equations]
+  - id: phys.relativity
+    title: Relativity
+    level: advanced-undergraduate
+    area: Relativity
+    concepts: [Special relativity, Time dilation, Length contraction, Mass–energy equivalence, Spacetime, General relativity, Gravitational wave]
+    equations: ["E = m·c^2", "γ = 1 / sqrt(1 - v^2/c^2)"]
+    requires: [phys.mechanics-advanced, phys.electromagnetism]
+  - id: phys.nuclear
+    title: Nuclear physics
+    level: advanced-undergraduate
+    area: Nuclear physics
+    concepts: [Atomic nucleus, Radioactive decay, Half-life, Nuclear fission, Nuclear fusion, Ionizing radiation, Nuclear binding energy]
+    equations: ["N(t) = N0·exp(-λ·t)", "t½ = ln(2) / λ"]
+    requires: [phys.quantum, chem.atoms]
+  - id: phys.astrophysics
+    title: Astrophysics
+    level: graduate
+    area: Astrophysics
+    concepts: [Stellar evolution, Stellar nucleosynthesis, Hertzsprung–Russell diagram, Black hole, Cosmic microwave background, Dark matter, Dark energy]
+    requires: [phys.relativity, phys.nuclear, phys.thermodynamics]
+  - id: phys.research
+    title: Research frontiers in physics
+    level: research
+    area: Research
+    concepts: [Quantum field theory, Standard Model, Quantum gravity]
+    open:
+      - What dark matter is
+      - What dark energy is
+      - How to reconcile quantum mechanics with general relativity
+      - Why the universe contains more matter than antimatter
+    requires: [phys.quantum, phys.relativity, phys.astrophysics]

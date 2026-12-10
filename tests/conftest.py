@@ -50,6 +50,10 @@ def app(tmp_home):
         from synapse_os.research import ResearchEngine
 
         instance.__dict__["research"] = ResearchEngine(instance, transport=httpx.MockTransport(_no_network))
+    from synapse_os.remote import RemoteMonitor, RemoteStatus
+
+    # Tests never run the real `tailscale` program: by default this computer has no Tailscale.
+    instance.__dict__["remote"] = RemoteMonitor(lambda: cfg.server.port, detector=lambda port: RemoteStatus(port=port))
     instance.startup(watch=False, background=False)
     yield instance
     instance.shutdown()

@@ -87,6 +87,20 @@ class AppPaths:
         return self.home / "originals"
 
     @property
+    def library_dir(self) -> Path:
+        """The document library: its page index (library.db) and the copies of imported textbooks."""
+        return self.home / "library"
+
+    @property
+    def library_originals_dir(self) -> Path:
+        return self.library_dir / "originals"
+
+    @property
+    def library_spool_dir(self) -> Path:
+        """Chunked uploads in progress. Each upload is one file here until it is complete and verified."""
+        return self.library_dir / "spool"
+
+    @property
     def audio_dir(self) -> Path:
         return self.home / "audio"
 
@@ -108,7 +122,8 @@ class AppPaths:
     def ensure(self) -> "AppPaths":
         for path in (
             self.home, self.history_dir, self.trash_dir, self.backups_dir, self.cache_dir,
-            self.logs_dir, self.uploads_dir, self.originals_dir, self.audio_dir, self.exports_dir,
+            self.logs_dir, self.uploads_dir, self.originals_dir, self.library_dir, self.library_originals_dir,
+            self.library_spool_dir, self.audio_dir, self.exports_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
         return self

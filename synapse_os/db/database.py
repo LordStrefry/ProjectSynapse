@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 # Tables whose contents are derived from the vault and are cleared by a full rebuild.
 DERIVED_TABLES = (
     "flashcards", "projects", "memories", "memories_fts", "sources", "tasks", "questions",
-    "claims", "claims_fts", "links", "chunks", "notes_fts", "note_names", "notes",
+    "claim_evidence", "claims", "claims_fts", "links", "chunks", "notes_fts", "note_names", "notes",
 )
 
 _MIGRATION_RE = re.compile(r"^(\d{4})_[\w-]+\.sql$")

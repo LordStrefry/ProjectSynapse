@@ -1,0 +1,84 @@
+id: earth-environment
+title: Earth and environmental science
+aliases: [earth and environmental science, earth sciences, geosciences]
+domains: [geology, ecology, environmental-health, planetary-science]
+summary: >
+  The planet and its living systems: rocks and plate tectonics, the atmosphere, oceans and climate, ecosystems and
+  populations, pollution, conservation and the ecology of disease.
+references:
+  - {title: "Physical Geology", publisher: "Steven Earle (BCcampus open textbook)"}
+  - {title: "Biology 2e (ecology chapters)", publisher: OpenStax}
+units:
+  - id: earth.foundations
+    title: Earth's structure and plate tectonics
+    level: introductory
+    area: Geology
+    concepts: [Structure of Earth, Rock cycle, Mineral, Plate tectonics, Earthquake, Volcano, Geologic time scale]
+    requires: [chem.atoms]
+  - id: env.foundations
+    title: Ecosystems and biodiversity
+    level: introductory
+    area: Environmental science
+    concepts: [Ecosystem, Biodiversity, Food web, Biogeochemical cycle, Population ecology, Sustainability]
+    requires: [bio.foundations]
+  - id: earth.processes
+    title: Rocks, sediments and dating
+    level: undergraduate
+    area: Geology
+    concepts: [Weathering, Erosion, Sedimentary rock, Igneous rock, Metamorphic rock, Radiometric dating, Stratigraphy]
+    equations: ["t = (1/λ)·ln(1 + D/P) (radiometric age from daughter D and parent P)"]
+    requires: [earth.foundations]
+  - id: earth.atmosphere
+    title: Atmosphere, oceans and climate
+    level: undergraduate
+    area: Atmospheric science
+    concepts: [Atmosphere of Earth, Greenhouse effect, Weather, Climate, Ocean current|Ocean circulation, Carbon cycle]
+    requires: [earth.foundations, phys.thermodynamics]
+  - id: env.ecology
+    title: Population and community ecology
+    level: undergraduate
+    area: Ecology
+    concepts: [Population growth, Carrying capacity, Lotka–Volterra equations|Predator–prey dynamics, Community (ecology)|Ecological community, Ecological niche, Keystone species]
+    equations: ["dN/dt = r·N·(1 - N/K)", "dx/dt = α·x - β·x·y;  dy/dt = δ·x·y - γ·y"]
+    requires: [env.foundations, math.calculus]
+  - id: env.pollution
+    title: Pollution and environmental quality
+    level: undergraduate
+    area: Environmental science
+    concepts: [Pollution, Air quality index|Air quality, Water quality, Bioaccumulation, Eutrophication, Persistent organic pollutant]
+    requires: [env.foundations, chem.general]
+  - id: earth.climate
+    title: Climate science
+    level: advanced-undergraduate
+    area: Climate science
+    concepts: [Climate change, Radiative forcing, Climate change feedbacks|Climate feedback, Climate sensitivity, Paleoclimatology, Climate model]
+    requires: [earth.atmosphere, math.differential-equations]
+  - id: env.conservation
+    title: Conservation and global change
+    level: advanced-undergraduate
+    area: Ecology
+    concepts: [Ecosystem service, Land use change|Land-use change, Habitat fragmentation, Invasive species, Conservation biology]
+    requires: [env.ecology, earth.atmosphere]
+  - id: earth.planetary
+    title: Planetary science
+    level: graduate
+    area: Planetary science
+    concepts: [Planetary science, Formation and evolution of the Solar System|Planet formation, Planetary differentiation, Impact crater, Atmosphere|Planetary atmosphere, Habitable zone]
+    requires: [earth.processes, astro.solar-system]
+  - id: env.disease-ecology
+    title: Disease ecology and One Health
+    level: graduate
+    area: Disease ecology
+    concepts: [Disease ecology, Natural reservoir|Reservoir host, Zoonotic spillover|Spillover infection, Vector (epidemiology)|Disease vector, Dilution effect, One Health]
+    requires: [env.ecology, epi.transmission]
+  - id: earth.research
+    title: Research frontiers in Earth and environmental science
+    level: research
+    area: Research
+    concepts: [Earth system science, Tipping points in the climate system]
+    open:
+      - When plate tectonics began on Earth
+      - How sensitive the climate is to doubled CO2, within its still-wide uncertainty range
+      - Whether earthquakes can be predicted
+      - Under which conditions biodiversity loss raises or lowers the risk of zoonotic spillover
+    requires: [earth.climate, earth.planetary, env.disease-ecology]

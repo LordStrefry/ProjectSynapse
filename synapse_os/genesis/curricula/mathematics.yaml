@@ -1,0 +1,94 @@
+id: mathematics
+title: Mathematics and statistics
+aliases: [mathematics, math, maths]
+domains: [mathematics, biostatistics]
+summary: >
+  The language of quantitative science: algebra and calculus, linear algebra, differential equations, probability,
+  statistics and biostatistics, and the computational methods used to apply them.
+references:
+  - {title: "Calculus, Volumes 1-3", publisher: OpenStax}
+  - {title: "Introductory Statistics", publisher: OpenStax}
+  - {title: "OpenIntro Statistics", publisher: "OpenIntro (Diez, Cetinkaya-Rundel, Barr)"}
+  - {title: "Introduction to Probability", publisher: "Blitzstein and Hwang (CRC Press; free edition online)"}
+  - {title: "18.06 Linear Algebra", publisher: "MIT OpenCourseWare (Gilbert Strang)"}
+  - {title: "Causal Inference: What If", publisher: "Hernan and Robins (free edition online)"}
+units:
+  - id: math.algebra
+    title: Algebra and functions
+    level: introductory
+    area: Algebra
+    concepts: ["Function (mathematics)|Function", Linear equation, Quadratic equation, Exponential function, Logarithm, "Inequality (mathematics)|Inequality"]
+    equations: ["x = (-b ± sqrt(b^2 - 4ac)) / 2a for a·x^2 + b·x + c = 0", "log_b(x·y) = log_b(x) + log_b(y)"]
+  - id: math.calculus
+    title: Single-variable calculus
+    level: undergraduate
+    area: Calculus
+    concepts: ["Limit (mathematics)|Limit", Derivative, Chain rule, "Integral|Integration", Fundamental theorem of calculus, Taylor series]
+    equations: ["f'(x) = lim(h→0) [f(x + h) - f(x)] / h", "∫ from a to b of f'(x) dx = f(b) - f(a)"]
+    requires: [math.algebra]
+  - id: math.linear-algebra
+    title: Linear algebra
+    level: undergraduate
+    area: Linear algebra
+    concepts: ["Vector (mathematics)|Vector", "Matrix (mathematics)|Matrix", Matrix multiplication, Determinant, "Eigenvalues and eigenvectors|Eigenvalue|Eigenvector", Linear independence, Vector space]
+    equations: ["A·v = λ·v"]
+    requires: [math.algebra]
+  - id: math.probability
+    title: Probability
+    level: undergraduate
+    area: Probability
+    concepts: [Probability, Conditional probability, "Bayes' theorem|Bayes theorem", Random variable, Probability distribution, Expected value, Variance, Binomial distribution, Normal distribution, Poisson distribution]
+    equations: ["P(A|B) = P(B|A)·P(A) / P(B)", "Var(X) = E[X^2] - (E[X])^2"]
+    requires: [math.algebra]
+  - id: math.statistics
+    title: Statistical inference
+    level: undergraduate
+    area: Statistics
+    concepts: [Descriptive statistics, Sampling distribution, Central limit theorem, Confidence interval, "Statistical hypothesis test|Hypothesis testing", P-value, "Power (statistics)|Statistical power", Linear regression]
+    equations: ["mean ± z·(s / sqrt(n))"]
+    terms: [null hypothesis, type I error, type II error, standard error, degrees of freedom]
+    requires: [math.probability]
+  - id: math.multivariable
+    title: Multivariable calculus
+    level: advanced-undergraduate
+    area: Calculus
+    concepts: [Partial derivative, Gradient, Multiple integral, "Mathematical optimization|Optimization", Lagrange multiplier]
+    requires: [math.calculus]
+  - id: math.differential-equations
+    title: Differential equations
+    level: advanced-undergraduate
+    area: Differential equations
+    concepts: [Ordinary differential equation, Initial value problem, Exponential growth, Logistic function, System of differential equations, "Stability theory|Equilibrium stability", Phase plane]
+    equations: ["dN/dt = r·N·(1 - N/K)"]
+    requires: [math.calculus, math.linear-algebra]
+  - id: math.biostatistics
+    title: Biostatistics
+    level: graduate
+    area: Biostatistics
+    concepts: [Logistic regression, Survival analysis, Kaplan–Meier estimator, Cox proportional hazards model, Generalized linear model, Mixed model, Multiple comparisons problem]
+    equations: ["logit(p) = β0 + β1·x1 + ... + βk·xk", "h(t | x) = h0(t)·exp(β·x)"]
+    terms: [censoring, hazard ratio, link function, random effect]
+    requires: [math.statistics]
+  - id: math.bayesian
+    title: Bayesian statistics
+    level: graduate
+    area: Statistics
+    concepts: [Bayesian inference, Prior probability, Posterior probability, Likelihood function, Markov chain Monte Carlo, Bayesian hierarchical modeling]
+    equations: ["posterior ∝ likelihood × prior"]
+    requires: [math.probability, math.statistics]
+  - id: math.computational
+    title: Computational and numerical mathematics
+    level: graduate
+    area: Computational mathematics
+    concepts: [Numerical analysis, Floating-point arithmetic, "Newton's method", Numerical integration, Runge–Kutta methods, Monte Carlo method]
+    requires: [math.differential-equations]
+  - id: math.research
+    title: Research frontiers in mathematics and statistics
+    level: research
+    area: Research
+    concepts: [High-dimensional statistics, Statistical learning theory, Causal inference]
+    open:
+      - P versus NP problem
+      - Riemann hypothesis
+      - Existence and smoothness of solutions to the Navier–Stokes equations
+    requires: [math.biostatistics, math.bayesian]

@@ -1,0 +1,83 @@
+id: astronomy
+title: Astronomy and astrobiology
+aliases: [astronomy and astrobiology, space science]
+domains: [astronomy, cosmology, astrobiology, planetary-science]
+summary: >
+  The universe and the search for life in it: the Solar System, stars, galaxies and cosmology; the origin of life,
+  extremophiles, habitability and biosignatures.
+references:
+  - {title: "Astronomy", publisher: OpenStax}
+  - {title: "NASA Astrobiology Strategy (2015)", publisher: NASA}
+  - {title: "The Astrobiology Primer v2.0", publisher: "Domagal-Goldman et al., Astrobiology (2016), open access"}
+units:
+  - id: astro.foundations
+    title: The night sky and the Solar System
+    level: introductory
+    area: Astronomy
+    concepts: [Solar System, Star, Galaxy, Light-year, Electromagnetic spectrum, Telescope, "Kepler's laws of planetary motion"]
+    equations: ["T^2 ∝ a^3 (Kepler's third law)"]
+    requires: [phys.mechanics]
+  - id: astrobio.foundations
+    title: What astrobiology studies
+    level: introductory
+    area: Astrobiology
+    concepts: [Astrobiology, Life|Definition of life, Planetary habitability, Habitable zone, Extremophile, Biosignature]
+    requires: [bio.foundations, astro.foundations]
+  - id: astro.solar-system
+    title: Planets and exoplanets
+    level: undergraduate
+    area: Planetary astronomy
+    concepts: [Planet, Natural satellite|Moon, Asteroid, Comet, Exoplanet, Transit method, Doppler spectroscopy|Radial velocity method]
+    requires: [astro.foundations, phys.mechanics-advanced]
+  - id: astro.stars
+    title: Stars
+    level: undergraduate
+    area: Stellar astronomy
+    concepts: [Stellar evolution, Hertzsprung–Russell diagram, Main sequence, White dwarf, Neutron star, Supernova, Astronomical spectroscopy]
+    equations: ["L = 4π·R^2·σ·T^4"]
+    requires: [astro.foundations, phys.thermodynamics]
+  - id: astrobio.origins
+    title: The origin of life
+    level: undergraduate
+    area: Origin of life
+    concepts: [Abiogenesis, Prebiotic chemistry, Miller–Urey experiment, RNA world, Panspermia, Last universal common ancestor]
+    requires: [astrobio.foundations, chem.organic, bio.molecular]
+  - id: astro.galaxies
+    title: Galaxies and the interstellar medium
+    level: advanced-undergraduate
+    area: Galactic astronomy
+    concepts: [Milky Way, Galaxy formation and evolution, Interstellar medium, Dark matter, Active galactic nucleus]
+    requires: [astro.stars, phys.relativity]
+  - id: astrobio.extremophiles
+    title: Extremophiles and the limits of life
+    level: advanced-undergraduate
+    area: Extremophiles
+    concepts: [Thermophile, Psychrophile, Halophile, Acidophile, Radioresistance, Deinococcus radiodurans, Tardigrade, Anhydrobiosis|Desiccation tolerance]
+    requires: [astrobio.foundations, bio.microbiology]
+  - id: astro.cosmology
+    title: Cosmology
+    level: graduate
+    area: Cosmology
+    concepts: [Big Bang, Cosmic microwave background, "Hubble's law", Expansion of the universe, Dark energy, Cosmic inflation|Inflation (cosmology), Big Bang nucleosynthesis]
+    equations: ["v = H0·d"]
+    requires: [astro.galaxies, phys.relativity, phys.nuclear]
+  - id: astrobio.habitability
+    title: Habitable worlds and biosignatures
+    level: graduate
+    area: Planetary habitability
+    topics: [habitability, biosignatures]
+    concepts: [Life on Mars|Habitability of Mars, Subsurface ocean|Subglacial ocean, Europa (moon)|Europa, Enceladus, Titan (moon)|Titan, Exoplanet atmosphere|Extraterrestrial atmosphere, Planetary protection]
+    requires: [astrobio.extremophiles, astro.solar-system, earth.planetary]
+  - id: astro.research
+    title: Research frontiers in astronomy and astrobiology
+    level: research
+    area: Research
+    concepts: [Search for extraterrestrial life|Search for life beyond Earth, Hubble tension]
+    open:
+      - Whether life exists anywhere beyond Earth
+      - How life began on Earth
+      - Which biosignatures would be unambiguous evidence of life
+      - Whether microbial life could persist in the Martian subsurface
+      - Why measurements of the universe's expansion rate disagree (the Hubble tension)
+      - How the first galaxies formed
+    requires: [astro.cosmology, astrobio.habitability, astrobio.origins]

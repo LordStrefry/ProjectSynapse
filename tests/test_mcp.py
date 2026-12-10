@@ -112,7 +112,9 @@ def test_mcp_citations_come_only_from_retrieved_sources(app, research):
 
     ade = (Path(app.config.vault.path) / "01 - Knowledge/Antibody-dependent enhancement.md").read_text(encoding="utf-8")
     claim_line = next(line for line in ade.splitlines() if "heterologous serotype increased" in line)
-    assert "[status:: ai-generated]" in claim_line and "[by:: ai/claude-mcp]" in claim_line
+    # The cited abstract states the claim, so the claim check makes it source-supported (Claude's word alone would not)
+    assert "[status:: source-supported]" in claim_line and "[by:: ai/claude-mcp]" in claim_line
+    assert "supports:: " in ade and "[method:: text-match]" in ade
     source = app.db.one("SELECT n.id, n.title FROM sources s JOIN notes n ON n.id = s.note_id WHERE s.doi = ?",
                         (ADE_DOI,))
     assert source is not None and f"[^{source['id']}]" in claim_line  # cited through its source note

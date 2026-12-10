@@ -18,6 +18,23 @@ interface Item {
   retry?: (allowSensitive: boolean) => void;
 }
 
+// Ten or more files at once (or a folder) are added as a batch: a quick first pass now, the slower analysis later.
+const BATCH_FROM = 10;
+const PARALLEL = 3;
+
+async function inParallel<T>(items: T[], n: number, work: (item: T) => Promise<void>) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length) await work(queue.shift() as T);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+}
+
+function relPath(f: File): string {
+  const rel = (f as any).webkitRelativePath || f.name;
+  return rel.length > 250 ? rel.slice(rel.length - 250) : rel;
+}
+
 const PRIVACY = [
   ["public", "Public"],
   ["personal", "Personal"],
@@ -30,9 +47,11 @@ export function Ingest({ offline }: { offline: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [privacy, setPrivacy] = useState("");
   const [useAi, setUseAi] = useState(true);
+  const [analyzeLater, setAnalyzeLater] = useState(true);
   const [url, setUrl] = useState("");
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const log = useApi<any>(offline ? null : "/api/ingest?limit=30");
   const status = useApi<any>(offline ? null : "/api/status");
   const docDefault: string = status.data?.privacy?.default_document ?? "private";
@@ -59,17 +78,54 @@ export function Ingest({ offline }: { offline: boolean }) {
     }
   };
 
-  const upload = (file: File, allowSensitive = false) => {
+  const upload = (file: File, allowSensitive = false): Promise<void> => {
     const key = Math.random().toString(36).slice(2);
-    const retry = (allow: boolean) => upload(file, allow);
+    const retry = (allow: boolean) => void upload(file, allow);
+    const archive = file.name.toLowerCase().endsWith(".zip");
     setItems((xs) => [{ key, name: file.name, size: file.size, state: "uploading", message: "Uploading", retry }, ...xs]);
-    void follow(key, () =>
-      api(`/api/ingest/upload${qs({ filename: file.name, privacy, use_ai: useAi ? "" : "false", allow_sensitive: allowSensitive ? "true" : "" })}`, {
-        method: "POST",
-        raw: file,
-        headers: { "Content-Type": file.type || "application/octet-stream" },
-      }),
+    return follow(key, () =>
+      api(
+        `/api/ingest/upload${qs({
+          filename: file.name,
+          privacy,
+          use_ai: useAi ? "" : "false",
+          allow_sensitive: allowSensitive ? "true" : "",
+          analyze: archive && !analyzeLater ? "false" : "",
+        })}`,
+        { method: "POST", raw: file, headers: { "Content-Type": file.type || "application/octet-stream" } },
+      ),
     );
+  };
+
+  // A folder (or many files): open a batch, send each file (three at a time), then close the batch.
+  const uploadBatch = async (list: File[], source: string) => {
+    const key = Math.random().toString(36).slice(2);
+    const total = list.reduce((n, f) => n + f.size, 0);
+    setItems((xs) => [{ key, name: source, size: total, state: "working", message: `Preparing ${list.length} files` }, ...xs]);
+    try {
+      const start = await post("/api/ingest/batches", { source, files: list.length, size: total, privacy: privacy || undefined });
+      let sent = 0;
+      const lost: string[] = [];
+      await inParallel(list, PARALLEL, async (f) => {
+        const name = relPath(f);
+        try {
+          await api(`/api/ingest/upload${qs({ filename: name, batch: start.batch, privacy })}`, {
+            method: "POST",
+            raw: f,
+            headers: { "Content-Type": f.type || "application/octet-stream" },
+          });
+        } catch (e) {
+          lost.push(`${name}: ${errorText(e)}`);
+        }
+        sent += 1;
+        patch(key, { progress: sent / list.length, message: `${sent} of ${list.length}: ${name}` });
+      });
+      const res = await post(`/api/ingest/batches/${encodeURIComponent(start.batch)}/finish`, { analyze: analyzeLater });
+      patch(key, { state: "done", result: { ...res, lost }, message: res.message });
+      log.reload();
+    } catch (e) {
+      patch(key, { state: "failed", message: errorText(e) });
+    }
   };
 
   const addUrl = (e: React.FormEvent, allowSensitive = false) => {
@@ -83,8 +139,17 @@ export function Ingest({ offline }: { offline: boolean }) {
   };
 
   const files = (list: FileList | null) => {
-    if (!list) return;
-    Array.from(list).forEach((f) => upload(f));
+    if (!list || !list.length) return;
+    const all = Array.from(list);
+    if (all.length >= BATCH_FROM) void uploadBatch(all, `${all.length} files`);
+    else void inParallel(all, PARALLEL, (f) => upload(f));
+  };
+
+  const folder = (list: FileList | null) => {
+    if (!list || !list.length) return;
+    const all = Array.from(list);
+    const root = relPath(all[0]).split("/")[0] || "Folder";
+    void uploadBatch(all, root);
   };
 
   if (offline)
@@ -114,9 +179,26 @@ export function Ingest({ offline }: { offline: boolean }) {
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
       >
         <Icon name="upload" size={30} />
-        <div className="drop-title">Drop papers, PDFs, Word or PowerPoint files, spreadsheets, images, code or chat exports</div>
+        <div className="drop-title">Drop papers, PDFs, EPUB books, Word or PowerPoint files, spreadsheets, images, code, chat exports or ZIP archives</div>
         <div className="muted">or click to choose files. They are processed on your computer; nothing is uploaded elsewhere.</div>
         <input ref={input} type="file" multiple hidden onChange={(e) => { files(e.target.files); e.target.value = ""; }} />
+      </div>
+      <div className="row ingest-folder">
+        <button className="btn btn-sm" onClick={() => folderInput.current?.click()}>
+          <Icon name="folder" size={14} /> Add a whole folder
+        </button>
+        <span className="hint">
+          A folder, a ZIP archive or {BATCH_FROM} or more files are added quickly first (no model, nothing sent online), then analysed in depth by the
+          research queue.
+        </span>
+        <input
+          ref={folderInput}
+          type="file"
+          hidden
+          multiple
+          {...({ webkitdirectory: "", directory: "" } as any)}
+          onChange={(e) => { folder(e.target.files); e.target.value = ""; }}
+        />
       </div>
 
       <div className="ingest-opts">
@@ -130,6 +212,12 @@ export function Ingest({ offline }: { offline: boolean }) {
           </select>
         </label>
         <Toggle checked={useAi} onChange={setUseAi} label="Extract with AI" hint="Summaries and paper sections by the local model (never an external service for private files)" />
+        <Toggle
+          checked={analyzeLater}
+          onChange={setAnalyzeLater}
+          label="Analyse batches in depth later"
+          hint="Folders and archives: queue one research task that reads each new document with a model and checks its claims, tonight by default"
+        />
       </div>
 
       <form className="url-form" onSubmit={addUrl}>
@@ -167,6 +255,7 @@ export function Ingest({ offline }: { offline: boolean }) {
                     {it.result.privacy && <span className="badge">{humanize(it.result.privacy)}</span>}
                   </div>
                 )}
+                {it.result?.status === "batch" && <BatchSummary batch={it.result} />}
                 {(it.result?.warnings ?? []).map((w: string, i: number) => (
                   <div key={i} className="callout-box warn"><Icon name="alert" />{w}</div>
                 ))}
@@ -218,6 +307,67 @@ export function Ingest({ offline }: { offline: boolean }) {
           </ul>
         )}
       </Card>
+    </div>
+  );
+}
+
+const LEVEL: Record<string, "good" | "neutral" | "warning" | "serious"> = {
+  created: "good",
+  updated: "good",
+  duplicate: "neutral",
+  removed: "neutral",
+  skipped: "warning",
+  blocked: "warning",
+  failed: "serious",
+};
+
+function BatchSummary({ batch }: { batch: any }) {
+  const items: any[] = batch.items ?? [];
+  const added = items.filter((i) => i.status === "created" || i.status === "updated");
+  const problems = items.filter((i) => ["skipped", "blocked", "failed"].includes(i.status));
+  const lost: string[] = batch.lost ?? [];
+  return (
+    <div className="batch">
+      <div className="row">
+        {Object.entries(batch.counts ?? {}).map(([k, n]) => (
+          <Status key={k} level={LEVEL[k] ?? "neutral"}>{`${n} ${(batch.labels?.[k] ?? humanize(k)).toLowerCase()}`}</Status>
+        ))}
+        {batch.task && (
+          <Link to="/research">
+            Slower analysis: {batch.task.state_label}
+          </Link>
+        )}
+        {!batch.task && batch.awaiting_analysis > 0 && <span className="hint">{batch.awaiting_analysis} document(s) were added quickly and not analysed in depth.</span>}
+      </div>
+      {added.length > 0 && (
+        <details>
+          <summary>Added ({added.length})</summary>
+          <ul className="batch-items">
+            {added.slice(0, 200).map((i) => (
+              <li key={i.name}>
+                {i.note_id ? <Link to={`/notes/${encodeURIComponent(i.note_id)}`}>{i.note_title ?? i.name}</Link> : i.name}
+                <span className="muted"> · {i.name}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {(problems.length > 0 || lost.length > 0) && (
+        <details open={problems.length + lost.length <= 5}>
+          <summary>Not added ({problems.length + lost.length})</summary>
+          <ul className="batch-items">
+            {problems.slice(0, 200).map((i) => (
+              <li key={i.name}>
+                <span>{i.name}</span>
+                <span className="muted"> · {i.message}</span>
+              </li>
+            ))}
+            {lost.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

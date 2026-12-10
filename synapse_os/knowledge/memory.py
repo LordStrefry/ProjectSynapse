@@ -202,7 +202,7 @@ class MemoryService:
             f"Correction in {wikilink(note['path'], note['title'])}: previously «{truncate(row['text'], 240)}» → now "
             f"«{truncate(new_text, 240)}». Why: {reason}." + (f" New evidence: {evidence}." if evidence else "")
             + (f" Remaining uncertainty: {uncertainty}." if uncertainty else ""), kind="correction")
-        self.app.review.resolve_by_key_prefix(f"claim:{row['note_id']}#{old_block}", "corrected by user")
+        self.app.review.resolve_for_claim(row["note_id"], old_block, "corrected by user")
         self.app.sentinel.audit("user", "correct-claim", claim_id, truncate(reason, 300))
         return {"note_id": result.id, "old_claim": claim_id, "new_claim": f"{result.id}#{state['new_block']}"}
 
@@ -217,7 +217,7 @@ class MemoryService:
         self.app.notes.patch(row["note_id"], lambda doc: doc.update_claim(row["block_id"], status=status),
                              actor="user", history=f"Claim marked {status}" + (f": {reason}" if reason else ""))
         if status in ("user-verified", "disputed", "outdated"):
-            self.app.review.resolve_by_key_prefix(f"claim:{row['note_id']}#{row['block_id']}", f"marked {status}")
+            self.app.review.resolve_for_claim(row["note_id"], row["block_id"], f"marked {status}")
         if status == "disputed" and reason:
             note = self.app.notes.get_row(row["note_id"])
             self.reflect(f"Disputed a claim in {wikilink(note['path'], note['title'])}: «{truncate(row['text'], 200)}» "
@@ -326,7 +326,7 @@ class MemoryService:
 
         result = self.app.notes.patch(row["note_id"], mutate, actor="user", history="Removed a claim (forgotten by the user)")
         self.app.search.vectors.forget_hashes([row["hash"]] if row["hash"] else [])
-        self.app.review.resolve_by_key_prefix(f"claim:{row['note_id']}#{row['block_id']}", "claim removed")
+        self.app.review.resolve_for_claim(row["note_id"], row["block_id"], "claim removed")
         self.app.sentinel.audit("user", "forget-claim" + ("-permanent" if permanent else ""), claim_id, "")
         notes = self._after_partial_forget(result.path, permanent)
         removed = ["claim line", "claim index", "cached vector", "review items"] + (["version history"] if permanent else [])
@@ -352,7 +352,7 @@ class MemoryService:
         removed += ["note file (moved to SYNAPSE trash)", "search index rows", "graph links", "claims and memories"]
         self.app.search.vectors.forget_hashes(hashes)
         removed.append("cached vectors")
-        n = self.app.review.resolve_by_key_prefix(f"claim:{row['id']}#", "note forgotten")
+        n = self.app.review.resolve_for_claim(row["id"], "", "note forgotten")
         n += self.db.execute("UPDATE review_items SET status='resolved', resolution='note forgotten', resolved=? "
                              "WHERE status='open' AND data LIKE ?", (iso(), f'%"{row["id"]}"%')).rowcount
         if n:

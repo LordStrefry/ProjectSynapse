@@ -146,6 +146,10 @@ def cmd_doctor(args) -> int:
         print(f"        synapse config set providers.ollama.light_model {rec['light_model']}")
         print(f"        synapse config set providers.ollama.embed_model {rec['embed_model']}")
         print(f"  ({rec['verify_note']})")
+    from .remote import detect as detect_remote
+
+    remote = detect_remote(app.config.server.port)
+    print(f"\nOther devices: {remote.summary()}" + ("" if remote.url else " (run `synapse remote`)"))
     print(f"\nZero-cost mode: {'ON' if app.config.cost.zero_cost_mode else 'OFF'}")
     app.shutdown()
     return 0
@@ -261,12 +265,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _register_extensions(sub) -> None:
     """Commands provided by optional subsystems register themselves here."""
-    from . import cli_analysis, cli_extra, cli_knowledge, cli_projects, cli_server
+    from . import cli_analysis, cli_extra, cli_knowledge, cli_projects, cli_research, cli_server
 
     cli_analysis.register(sub)
     cli_extra.register(sub)
     cli_knowledge.register(sub)
     cli_projects.register(sub)
+    cli_research.register(sub)
     cli_server.register(sub)
 
 

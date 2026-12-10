@@ -30,7 +30,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,63}$")
 _CONFLICT_NAME_RE = re.compile(r"(?i)(sync-conflict|conflicted copy|\(conflict\)|\bconflict \d|\.conflict)")
 CHUNK_TARGET = 1100
 # Bump when the layout of derived tables changes; startup then rebuilds them from the vault.
-DERIVED_VERSION = 5
+DERIVED_VERSION = 6
 
 
 @dataclass
@@ -205,8 +205,8 @@ class Indexer:
         conn.execute("DELETE FROM notes_fts WHERE note_id = ?", (note_id,))
         conn.execute("DELETE FROM claims_fts WHERE claim_id IN (SELECT id FROM claims WHERE note_id = ?)", (note_id,))
         conn.execute("DELETE FROM memories_fts WHERE memory_id IN (SELECT id FROM memories WHERE note_id = ?)", (note_id,))
-        for table in ("note_names", "chunks", "links", "claims", "questions", "tasks", "sources", "memories",
-                      "flashcards", "projects"):
+        for table in ("note_names", "chunks", "links", "claims", "claim_evidence", "questions", "tasks", "sources",
+                      "memories", "flashcards", "projects"):
             conn.execute(f"DELETE FROM {table} WHERE note_id = ?" if table != "links" else
                          "DELETE FROM links WHERE src_id = ?", (note_id,))
 
@@ -332,11 +332,22 @@ class Indexer:
                 confidence = None
             conn.execute(
                 """INSERT OR REPLACE INTO claims(id, note_id, block_id, text, status, evidence, confidence, sources, by,
-                   added, line, attrs, hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   added, line, attrs, hash, certainty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (claim_id, note_id, claim.block_id, claim.text, attrs.get("status") or "user-asserted",
                  attrs.get("evidence"), confidence, dumps(_dedupe(sources)), attrs.get("by") or "user",
-                 attrs.get("added"), claim.line, dumps(attrs), sha256_text(claim.text)),
+                 attrs.get("added"), claim.line, dumps(attrs), sha256_text(claim.text), attrs.get("certainty")),
             )
+            for ev in claim.evidence:
+                try:
+                    score = float(ev.attrs["score"]) if ev.attrs.get("score") else None
+                except ValueError:
+                    score = None
+                conn.execute(
+                    """INSERT INTO claim_evidence(claim_id, note_id, verdict, dst_name, location, quote, basis, method,
+                       score, checked, by, review, note, line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (claim_id, note_id, ev.verdict, ev.target, ev.location, ev.quote, ev.basis,
+                     ev.attrs.get("method") or ("user" if ev.by == "user" else None), score, ev.attrs.get("checked"),
+                     ev.by, int(bool(ev.attrs.get("review"))), ev.attrs.get("note"), ev.line))
             conn.execute("INSERT INTO claims_fts(claim_id, text) VALUES(?,?)", (claim_id, claim.text))
 
         for q in parsed.questions:
@@ -479,7 +490,26 @@ class Indexer:
         if updates:
             with self.db.transaction():
                 conn.executemany("UPDATE links SET dst_id = ? WHERE id = ?", updates)
+        self._resolve_evidence(conn, cache)
         return sum(1 for u in updates if u[0])
+
+    def _resolve_evidence(self, conn, cache: dict[str, str | None]) -> None:
+        """Point evidence lines at the source notes they name (by title, file name or alias)."""
+        rows = conn.execute("SELECT id, dst_name FROM claim_evidence WHERE dst_name IS NOT NULL AND "
+                            "(dst_id IS NULL OR dst_id NOT IN (SELECT id FROM notes))").fetchall()
+        updates = []
+        for row in rows:
+            name = normalize_name(row["dst_name"])
+            if name not in cache:
+                hit = conn.execute(
+                    "SELECT note_id FROM note_names WHERE name = ? ORDER BY CASE kind WHEN 'title' THEN 0 "
+                    "WHEN 'file' THEN 1 ELSE 2 END LIMIT 1", (name,)).fetchone()
+                cache[name] = hit["note_id"] if hit else None
+            if cache[name]:
+                updates.append((cache[name], row["id"]))
+        if updates:
+            with self.db.transaction():
+                conn.executemany("UPDATE claim_evidence SET dst_id = ? WHERE id = ?", updates)
 
 
 # ---------------------------------------------------------------------------- chunking

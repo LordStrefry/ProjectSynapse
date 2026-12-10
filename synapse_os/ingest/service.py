@@ -46,7 +46,7 @@ from ..research.evidence import assess
 from ..research.models import SourceRecord
 from ..schema import EVIDENCE_LEVELS, PRIVACY_CLASSES
 from ..sentinel import UNTRUSTED_RULE, injection_score, redact_sensitive, scan_sensitive, wrap_untrusted
-from ..util import dumps, iso, new_id, normalize_name, parse_iso, safe_filename, sha256_bytes, sha256_text, \
+from ..util import dumps, iso, loads, new_id, normalize_name, parse_iso, safe_filename, sha256_bytes, sha256_text, \
     today_str, truncate, utcnow
 from ..vault.markdown import NoteDocument, link_target, split_frontmatter, untrusted_markdown, wikilink
 from .extractors import Extracted, UnsupportedFile, extract, extract_html
@@ -63,11 +63,12 @@ MAX_BIB_IMPORT = 3000
 MAX_BIB_LOOKUPS = 100
 TEXT_KINDS = ("pdf", "docx", "pptx", "html", "text", "markdown")
 DATA_KINDS = ("csv", "xlsx")
+ANALYZED_LATER = (*TEXT_KINDS, "epub")  # kinds whose quick first pass is followed by a slower one
 ACTIVE_CONTENT = (".html", ".htm", ".xhtml", ".svg")
 KIND_LABELS = {"pdf": "PDF", "docx": "Word document", "pptx": "PowerPoint presentation", "xlsx": "Excel workbook",
                "csv": "CSV data", "html": "web page", "text": "text file", "markdown": "Markdown file",
                "code": "source code", "image": "image", "bibliography": "bibliography", "json": "JSON file",
-               "chat-export": "conversation export"}
+               "chat-export": "conversation export", "epub": "EPUB book"}
 CHAT_ORIGINS = {"chatgpt-export": "ChatGPT", "claude-export": "Claude"}
 
 Progress = Callable[[float, str], None]
@@ -114,6 +115,8 @@ class _Context:
     project: str | None = None
     source_url: str | None = None
     actor: str = "user"
+    batch_id: str | None = None
+    quick: bool = False  # the quick first pass of a batch: local extraction only, analysed later
     progress: Progress = lambda _f, _m="": None  # noqa: E731
     warnings: list[str] = field(default_factory=list)
     redactions: int = 0
@@ -339,6 +342,16 @@ def title_consistent(work_title: str, first_pages: list[str], detected_title: st
 class IngestService:
     def __init__(self, app):
         self.app = app
+        self._bulk = None
+
+    @property
+    def bulk(self):
+        """Archives, folders and batches of files (``ingest/bulk.py``)."""
+        if self._bulk is None:
+            from .bulk import BulkIngest
+
+            self._bulk = BulkIngest(self.app)
+        return self._bulk
 
     @property
     def db(self):
@@ -349,10 +362,14 @@ class IngestService:
                      lookup_metadata: bool | None = None, use_ai: bool = True, approve_external_ai: bool = False,
                      title: str | None = None, project: str | None = None, source_url: str | None = None,
                      progress: Progress | None = None, actor: str = "user",
-                     replace_existing: bool = False) -> IngestResult:
+                     replace_existing: bool = False, batch_id: str | None = None,
+                     quick: bool = False) -> IngestResult:
         """Ingest one file. A second copy of a work whose document is already ingested (same DOI or PMID,
         different bytes) is reported as a duplicate unless ``replace_existing`` is set, in which case the new
-        copy is attached to the existing note (the earlier original is kept)."""
+        copy is attached to the existing note (the earlier original is kept).
+
+        ``quick`` is the first pass of a batch: no model and no online look-ups, so many files become searchable
+        fast; the file is marked for the slower pass (``reprocess`` with a model), which a research task runs."""
         filename = clean_filename(filename)
         if not data:
             raise IngestError("The file is empty.")
@@ -371,7 +388,9 @@ class IngestService:
             ex = extract(data, filename)
         except UnsupportedFile as exc:
             raise IngestError(str(exc)) from exc
-        ctx = _Context(data=data, filename=filename, sha=sha,
+        if quick:
+            use_ai, lookup_metadata = False, False
+        ctx = _Context(data=data, filename=filename, sha=sha, batch_id=batch_id, quick=quick,
                        privacy=privacy or self.app.config.privacy.default_document_privacy,
                        privacy_explicit=privacy is not None, allow_sensitive=allow_sensitive, lookup_metadata=lookup_metadata, use_ai=use_ai,
                        approve_external_ai=approve_external_ai, title=title, project=project_id,
@@ -435,6 +454,9 @@ class IngestService:
             raise LookupError(ingest_id)
         if not row["note_id"] or not self.db.one("SELECT 1 FROM notes WHERE id = ?", (row["note_id"],)):
             raise IngestError("The note made from this file no longer exists; upload the file again instead.")
+        if (row["stored_path"] or "").startswith("libdoc:"):
+            raise IngestError("This book is in the document library. Use Re-read on the Library screen, or "
+                              "`synapse library reread`, to read it again.")
         data = self._read_original(row["stored_path"])
         if data is None:
             raise IngestError("The original file is no longer available, so it cannot be reprocessed.")
@@ -472,7 +494,9 @@ class IngestService:
         for row in self.db.query("SELECT * FROM ingested_files WHERE note_id = ?", (note_id,)):
             stored = row["stored_path"] or ""
             try:
-                if stored.startswith("vault:"):
+                if stored.startswith("libdoc:"):
+                    messages.extend(self.app.library.forget_document(stored[7:], permanent=permanent))
+                elif stored.startswith("vault:"):
                     rel = stored[6:]
                     if self.app.fs.exists(rel):
                         self.app.fs.delete_to_trash(rel, actor="user")
@@ -494,7 +518,18 @@ class IngestService:
                 messages.append(f"the original file could not be removed ({exc})")
             self.db.execute("DELETE FROM ingested_files WHERE id = ?", (row["id"],))
         self.db.execute("DELETE FROM managed_hashes WHERE note_id = ?", (note_id,))
+        self._scrub_batches(note_id)
         return messages
+
+    def _scrub_batches(self, note_id: str) -> None:
+        """Batch records list what each file became; a forgotten note's title must not stay there."""
+        for batch in self.db.query("SELECT id, items FROM ingest_batches WHERE items LIKE ?", (f"%{note_id}%",)):
+            items = loads(batch["items"], [])
+            for item in items:
+                if item.get("note_id") == note_id:
+                    item.update(note_id=None, note_title=None, ingest_id=None, status="removed",
+                                message="The note made from this file was forgotten.")
+            self.db.execute("UPDATE ingest_batches SET items = ? WHERE id = ?", (dumps(items), batch["id"]))
 
     # ------------------------------------------------------------------------------------------ pipeline
     def _ingest(self, ex: Extracted, ctx: _Context, reprocess_row=None) -> IngestResult:
@@ -823,16 +858,19 @@ class IngestService:
 
     def _record_file(self, ctx: _Context, ex: Extracted, stored: str, note_row, reprocess_row=None) -> str:
         if reprocess_row is not None:
+            # a reprocess with a model completes the slower pass of a quickly ingested file
+            done_pass = "full" if ctx.use_ai else reprocess_row["pass"]
             self.db.execute("UPDATE ingested_files SET note_path = ?, extractor_version = ?, status = 'done', error = NULL, "
-                            "privacy = ? WHERE id = ?", (note_row["path"], EXTRACTOR_VERSION, note_row["privacy"],
-                                                         reprocess_row["id"]))
+                            "privacy = ?, pass = ? WHERE id = ?", (note_row["path"], EXTRACTOR_VERSION,
+                                                                   note_row["privacy"], done_pass, reprocess_row["id"]))
             return reprocess_row["id"]
         ingest_id = new_id("ing", 10)
         self.db.execute(
             "INSERT INTO ingested_files(id, sha256, original_name, stored_path, note_id, note_path, mime, size, ingested, "
-            "extractor_version, status, privacy) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "extractor_version, status, privacy, batch_id, pass) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (ingest_id, ctx.sha, ctx.filename, stored, note_row["id"], note_row["path"], ex.kind, len(ctx.data), iso(),
-             EXTRACTOR_VERSION, "done", note_row["privacy"]))
+             EXTRACTOR_VERSION, "done", note_row["privacy"], ctx.batch_id,
+             "quick" if ctx.quick and ex.kind in ANALYZED_LATER else "full"))
         return ingest_id
 
     def _identifier_duplicate(self, note_row, record: SourceRecord) -> IngestResult | None:
@@ -1465,6 +1503,8 @@ def _display_stored(stored: str) -> str:
         return stored[6:]
     if stored.startswith("home:"):
         return "SYNAPSE data folder › " + stored[5:]
+    if stored.startswith("libdoc:"):
+        return "SYNAPSE document library"
     return stored
 
 

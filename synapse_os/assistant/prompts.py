@@ -15,7 +15,7 @@ from ..util import truncate
 LEVELS = {
     "beginner": "a curious beginner: no jargon without a plain-language definition, short sentences, concrete examples",
     "undergraduate": "an undergraduate student: define technical terms once, explain mechanisms step by step",
-    "graduate": "a graduate student in public health and the life sciences: precise terminology, mechanisms, "
+    "graduate": "a graduate student: precise terminology, mechanisms, "
                 "study designs and effect measures, without over-explaining basics",
     "professional": "a working professional: concise, practical, decision-relevant, with key caveats",
     "specialist": "a research specialist: dense, technical, explicit about methods, uncertainty and open debates",
@@ -33,6 +33,10 @@ def system_prompt(agent: Agent, mode: ResearchMode, level: str, *, has_sources: 
         lines.append("- Ground the answer in the material provided. Cite retrieved SOURCES as [1], [2] and the user's "
                      "NOTES as [N1], [N2], placed right after the statement they support. Cite only numbers that are "
                      "listed. Never invent sources, authors, DOIs, URLs, statistics, effect sizes or quotations.")
+        if has_notes:
+            lines.append("- A note passage that begins \"From p. 237 ...\" comes from a page of a book the user "
+                         "imported; when you rely on it, name the page next to the citation (\"see p. 237 [N2]\"), "
+                         "exactly as written there. Never state a page number that is not given.")
     else:
         lines.append("- No sources were retrieved for this question. Answer from general knowledge, say plainly that "
                      "the answer is not backed by retrieved sources, and never invent citations, DOIs or statistics.")
@@ -113,7 +117,7 @@ def calculators_block(calculators) -> str:
 
 def user_prompt(question: str, *, notes: str, sources: str, history: str, status_report: str | None = None,
                 missing: list[str] | None = None, briefing: tuple[str, str] | None = None,
-                calculators: str | None = None) -> str:
+                calculators: str | None = None, appraisal: str | None = None) -> str:
     sections = []
     if history:
         sections.append(f"CONVERSATION SO FAR (most recent last):\n{history}")
@@ -128,6 +132,9 @@ def user_prompt(question: str, *, notes: str, sources: str, history: str, status
                         f"you cannot run them yourself):\n{calculators}")
     sections.append("THE USER'S NOTES:\n" + (notes or "(nothing relevant found in the knowledge base)"))
     sections.append("RETRIEVED SOURCES:\n" + (sources or "(no external sources were consulted)"))
+    if appraisal:
+        sections.append("EVIDENCE APPRAISAL (computed by SYNAPSE from the source records above; a guide to how much "
+                        "weight each source can bear, not an expert review):\n" + appraisal)
     if missing:
         sections.append("LIMITATIONS OF THIS RETRIEVAL:\n" + "\n".join(f"- {m}" for m in missing))
     sections.append(f"QUESTION:\n{question}")

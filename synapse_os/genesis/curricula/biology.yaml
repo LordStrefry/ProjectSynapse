@@ -1,0 +1,102 @@
+id: biology
+title: Biology
+aliases: [biology, life sciences, biological sciences]
+domains: [biology, molecular-biology, genetics, microbiology, immunology, virology, evolution, ecology]
+summary: >
+  Living systems from molecules to organisms: cells, molecular biology, genetics and genomics, evolution,
+  microbiology, virology, immunology, physiology and development.
+references:
+  - {title: "Biology 2e", publisher: OpenStax}
+  - {title: "Microbiology", publisher: OpenStax}
+  - {title: "Anatomy and Physiology", publisher: OpenStax}
+  - {title: "Molecular Biology of the Cell, 4th edition", publisher: "Alberts et al. (Garland Science; on the NCBI Bookshelf)"}
+  - {title: "Immunobiology: The Immune System in Health and Disease, 5th edition", publisher: "Janeway et al. (Garland Science; on the NCBI Bookshelf)"}
+  - {title: "Medical Microbiology, 4th edition", publisher: "Baron (ed.) (on the NCBI Bookshelf)"}
+units:
+  - id: bio.foundations
+    title: Foundations of biology
+    level: introductory
+    area: General biology
+    concepts: [Cell theory, Homeostasis, Biological organisation, Biomolecule, "Metabolism"]
+    requires: [chem.atoms]
+  - id: bio.cell
+    title: The cell
+    level: introductory
+    area: Cell biology
+    concepts: [Prokaryote, Eukaryote, Cell membrane, Organelle, Mitochondrion, Ribosome, Cytoskeleton, Membrane transport]
+    requires: [bio.foundations]
+  - id: bio.molecular
+    title: Molecular biology
+    level: undergraduate
+    area: Molecular biology
+    concepts: [DNA, RNA, Central dogma of molecular biology, DNA replication, "Transcription (biology)|Transcription", "Translation (biology)|Translation", Regulation of gene expression, Protein structure]
+    requires: [bio.cell, chem.organic]
+  - id: bio.genetics
+    title: Genetics
+    level: undergraduate
+    area: Genetics
+    concepts: [Gene, Allele, Mendelian inheritance, Genotype, Phenotype, Mutation, Meiosis, "Genetic linkage", Hardy–Weinberg principle]
+    equations: ["p^2 + 2pq + q^2 = 1"]
+    requires: [bio.molecular, math.probability]
+  - id: bio.evolution
+    title: Evolution
+    level: undergraduate
+    area: Evolution
+    concepts: [Natural selection, Genetic drift, Gene flow, Speciation, Phylogenetics, "Fitness (biology)|Fitness", Adaptation]
+    requires: [bio.genetics]
+  - id: bio.microbiology
+    title: Microbiology
+    level: undergraduate
+    area: Microbiology
+    concepts: [Bacteria, Archaea, Bacterial growth, Gram stain, Antibiotic, Antimicrobial resistance, Biofilm, Microbiome]
+    equations: ["N = N0 · 2^(t / g) during exponential growth (g: generation time)"]
+    requires: [bio.cell, bio.molecular]
+  - id: bio.physiology
+    title: Physiology
+    level: undergraduate
+    area: Physiology
+    concepts: ["Cell physiology", Circulatory system, Respiratory system, Nervous system, Endocrine system, Kidney, Action potential]
+    equations: ["E = (R·T / z·F) · ln([ion]outside / [ion]inside) (Nernst equation)"]
+    requires: [bio.cell, chem.biochemistry]
+  - id: bio.virology
+    title: Virology
+    level: advanced-undergraduate
+    area: Virology
+    concepts: [Virus, Viral replication, Capsid, Viral envelope, RNA virus, Retrovirus, Tropism, Bacteriophage]
+    requires: [bio.molecular, bio.microbiology]
+  - id: bio.immunology
+    title: Immunology
+    level: advanced-undergraduate
+    area: Immunology
+    concepts: [Innate immune system, Adaptive immune system, Antigen, Antibody, T cell, B cell, Major histocompatibility complex, Cytokine, Immunological memory, Inflammation]
+    terms: [epitope, opsonization, complement system, antigen-presenting cell, affinity maturation]
+    requires: [bio.cell, bio.molecular, bio.physiology]
+  - id: bio.genomics
+    title: Genomics
+    level: graduate
+    area: Genomics
+    concepts: [Genome, DNA sequencing, Genome assembly, Gene annotation, Comparative genomics, Genome-wide association study, Transcriptomics, CRISPR]
+    requires: [bio.genetics, math.statistics]
+  - id: bio.development
+    title: Developmental biology
+    level: graduate
+    area: Developmental biology
+    concepts: [Embryogenesis, Cellular differentiation, Stem cell, Morphogen, Pattern formation, Hox gene, Gastrulation]
+    requires: [bio.molecular, bio.genetics]
+  - id: bio.host-pathogen
+    title: Host–pathogen interactions
+    level: graduate
+    area: Immunology
+    concepts: [Host–pathogen interaction, Virulence factor, Immune evasion, Antibody-dependent enhancement, Pathogenesis, Zoonosis]
+    requires: [bio.immunology, bio.virology, bio.microbiology]
+  - id: bio.research
+    title: Research frontiers in biology
+    level: research
+    area: Research
+    concepts: [Systems biology, Single-cell sequencing, Correlates of protection]
+    open:
+      - How life originated from non-living chemistry (abiogenesis)
+      - How the eukaryotic cell originated
+      - Which immune responses protect against many pathogens (correlates of protection are undefined for many vaccines)
+      - Which factors decide whether pre-existing antibodies protect against or enhance a later dengue infection
+    requires: [bio.genomics, bio.host-pathogen]

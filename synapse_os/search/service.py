@@ -70,6 +70,9 @@ class SearchService:
         self._neural_error: str | None = None
         self._embed_lock = threading.Lock()
         self._coverage_cache: dict[tuple, tuple[int, int]] = {}
+        # Imported books (the document library): a function returning the library service, or None while no book
+        # has ever been imported. It is set by the application; a search never creates the library by itself.
+        self.library = None
 
     def reload_config(self, config: SynapseConfig) -> None:
         self.config = config
@@ -227,6 +230,32 @@ class SearchService:
             log.debug("FTS query failed (%s): %s", expr, exc)
             return []
 
+    def _library(self, pq: ParsedQuery, allowed: set[str], privacy_max: str | None) -> dict[str, dict]:
+        """Pages of imported books that match the query, by the note of the book: ``{note_id: {"score", "snippet",
+        "pages"}}`` with scores 0..1. A book is searched only if its note passes the same filters as any note (type,
+        domain, privacy and the rest), and also its own privacy class."""
+        service = self.library() if callable(self.library) else self.library
+        expr = fts_expression(pq)
+        if service is None or not expr:
+            return {}
+        try:
+            hits = service.search(expr, privacy_max=privacy_max, limit=60)
+        except Exception as exc:  # noqa: BLE001 - a problem in the book index must never break a search of the vault
+            log.warning("searching the document library failed: %s", exc)
+            return {}
+        best = max((-h["bm25"] for h in hits), default=0.0)
+        out: dict[str, dict] = {}
+        for hit in hits:
+            nid = hit["note_id"]
+            if nid not in allowed:
+                continue
+            norm = (-hit["bm25"] / best) if best > 0 else 0.0
+            entry = out.setdefault(nid, {"score": norm, "snippet": hit["snippet"], "pages": []})
+            if len(entry["pages"]) < 5:
+                entry["pages"].append({"page": hit["page"], "page_name": hit["page_name"], "section": hit["section"],
+                                       "score": round(norm, 3), "snippet": hit["snippet"]})
+        return out
+
     def _names(self, pq: ParsedQuery, allowed: set[str]) -> dict[str, str]:
         if not pq.text:
             return {}
@@ -273,6 +302,7 @@ class SearchService:
         reasons: dict[str, list[dict]] = defaultdict(list)
         snippets: dict[str, str] = {}
         best_chunk: dict[str, str] = {}
+        book_pages: dict[str, list[dict]] = {}
         model_used = None
 
         if not pq.terms and not pq.phrases:
@@ -294,6 +324,14 @@ class SearchService:
             scores[nid] += W_NAME.get(kind, 0.4)
             reasons[nid].append({"kind": kind if kind in ("title", "alias") else "name",
                                  "detail": f"exact {kind} match"})
+        for nid, hit in self._library(pq, allowed, privacy_max).items():
+            scores[nid] += W_KEYWORD * hit["score"]
+            matched = list(dict.fromkeys(m.lower() for m in _MARK.findall(hit["snippet"] or "")))[:8]
+            reasons[nid].append({"kind": "library", "score": round(hit["score"], 3), "matched": matched,
+                                 "pages": [p["page_name"] for p in hit["pages"]],
+                                 "detail": "pages of this book contain the words"})
+            snippets[nid] = hit["snippet"]  # for a book the page is the substance; its note only describes it
+            book_pages[nid] = hit["pages"]
         if semantic and pq.text:
             hits, emb, _qv, model_used = self._semantic(pq.text, allowed, 80)
             seen: set[str] = set()
@@ -314,7 +352,7 @@ class SearchService:
         ordered = sorted(scores, key=lambda n: -scores[n])
         total = len(ordered)
         page = ordered[offset:offset + limit]
-        results = self._materialise(page, scores, reasons, snippets, best_chunk)
+        results = self._materialise(page, scores, reasons, snippets, best_chunk, book_pages)
         return {"query": query, "parsed": pq.describe(), "total": total, "results": results,
                 "semantic_model": model_used, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
@@ -348,7 +386,8 @@ class SearchService:
             scores[nid] += value
             reasons[nid].append(reason)
 
-    def _materialise(self, ids: list[str], scores: dict, reasons: dict, snippets: dict, best_chunk: dict) -> list[dict]:
+    def _materialise(self, ids: list[str], scores: dict, reasons: dict, snippets: dict, best_chunk: dict,
+                     book_pages: dict | None = None) -> list[dict]:
         if not ids:
             return []
         marks = ",".join("?" * len(ids))
@@ -370,13 +409,17 @@ class SearchService:
                 snippet = truncate(chunk["text"], 260)
             if not snippet:
                 snippet = truncate(row["summary"] or "", 260)
+            pages = (book_pages or {}).get(nid)
+            heading = chunk["heading"] if chunk is not None else None
+            if pages:  # a book: say which page the best match is on
+                heading = " · ".join(x for x in (pages[0]["page_name"], pages[0]["section"]) if x)
             out.append({
                 "id": nid, "title": row["title"], "path": row["path"], "type": row["type"], "domain": row["domain"],
                 "domains": loads(row["domains"], []), "tags": loads(row["tags"], []), "summary": row["summary"],
                 "status": row["status"], "evidence": row["evidence"], "privacy": row["privacy"],
                 "importance": row["importance"], "created": row["created"], "updated": row["updated"],
                 "score": round(scores.get(nid, 0) / top, 4), "raw_score": round(scores.get(nid, 0), 6),
-                "snippet": snippet, "passage_heading": chunk["heading"] if chunk is not None else None,
+                "snippet": snippet, "passage_heading": heading, "pages": pages or [],
                 "reasons": reasons.get(nid, []),
             })
         return out
@@ -550,12 +593,18 @@ class SearchService:
             for r in results:
                 r["score"] = round(float(r.get("raw_score") or 0) / top, 4)
         results = results[:k_notes]
+        service = self.library() if callable(self.library) else self.library
+        expr = fts_expression(parse_query(question))
         for item in results:
             prefer = None
             for reason in item["reasons"]:
                 if reason["kind"] == "semantic":
                     prefer = reason.get("chunk_id")
-            item["passages"] = self.best_passages(item["id"], question, n=2, prefer_chunk=prefer)
+            if item.get("pages") and service is not None and expr:
+                # an imported book: the pages that matched, each cut to the part around the match
+                item["passages"] = service.passages(item["id"], expr, limit=2)
+            else:
+                item["passages"] = self.best_passages(item["id"], question, n=2, prefer_chunk=prefer)
         claims = self.search_claims(question, limit=k_claims + 4 if hidden else k_claims, privacy_max=privacy_max)
         memories = self.search_memories(question, limit=k_memories + 4 if hidden else k_memories, privacy_max=privacy_max)
         messages = self.search_messages(question, limit=k_messages + 4 if hidden_convs else k_messages,

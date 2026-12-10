@@ -30,6 +30,8 @@ class ServerConfig(BaseModel):
     # Extra Host header values accepted (e.g. "my-pc.tail1234.ts.net"). Protects against DNS rebinding.
     allowed_hosts: list[str] = Field(default_factory=list)
     public_base_url: str | None = None  # e.g. https://my-pc.tail1234.ts.net (shown in pairing UI)
+    # Accept requests for this computer's own Tailscale name (read from Tailscale, refreshed every 2 minutes).
+    trust_tailscale_name: bool = True
     open_browser: bool = True
     session_days: int = 90  # lifetime of device tokens before re-pairing is required
 
@@ -163,6 +165,60 @@ class ResearchConfig(BaseModel):
     full_text_open_access: bool = True  # fetch open-access full text (Europe PMC) in deep modes
 
 
+class CortexConfig(BaseModel):
+    """Scientific reasoning (CORTEX): how claims are checked and how much work a question gets."""
+    # Check every new AI-written claim against the text of the sources it cites (local text matching, no cost).
+    verify_claims: bool = True
+    # Ask a model to re-read the passages SYNAPSE found: "off", "background" (research tasks only) or "always"
+    # (also while you wait for an answer). It never adds cost in zero-cost mode: the router enforces that.
+    model_verification: Literal["off", "background", "always"] = "background"
+    # How much of the research workflow a question gets: "auto" picks by the question and the available model.
+    reasoning: Literal["auto", "quick", "standard", "deep"] = "auto"
+
+
+class NocturneConfig(BaseModel):
+    """NOCTURNE: research that runs on its own while SYNAPSE is running, within the limits set here.
+
+    Nothing starts that you did not ask for or approve. ``autonomy`` decides what SYNAPSE may start itself:
+    "submitted" runs the tasks you submit (and the sub-tasks they are split into); "within-approved" also runs
+    knowledge-gap tasks found while working on a task you approved, inside that task's limits; "off" starts
+    nothing on its own (Run now still works). Every outside request still goes through the research client's
+    rate limits and outbound-activity log, and every model call through the zero-cost router.
+    """
+    enabled: bool = True
+    autonomy: Literal["off", "submitted", "within-approved"] = "submitted"
+    # When background and deep research may run. The interactive queue runs whenever SYNAPSE is running.
+    schedule: Literal["always", "overnight", "weekends", "custom"] = "always"
+    window_start: str = Field(default="22:00", pattern=r"^\d{2}:\d{2}$")  # local time (overnight and custom)
+    window_end: str = Field(default="07:00", pattern=r"^\d{2}:\d{2}$")
+    days: list[int] = Field(default_factory=lambda: list(range(7)))  # 0 = Monday (custom)
+    only_when_idle: bool = False
+    idle_minutes: int = Field(default=10, ge=1, le=240)
+    only_on_ac_power: bool = True
+    pause_when_fullscreen: bool = True  # full-screen games and presentations (Windows)
+    # Document imports (the "ingest" queue) run whenever the computer allows, not only in the research window.
+    imports_follow_schedule: bool = False
+    max_cpu_percent: int = Field(default=70, ge=10, le=100)
+    max_memory_percent: int = Field(default=85, ge=20, le=100)
+    max_gpu_percent: int = Field(default=40, ge=0, le=100)
+    max_gpu_temperature_c: int = Field(default=83, ge=40, le=100)
+    # Limits that stop research from running away
+    max_depth: int = Field(default=2, ge=0, le=5)
+    max_subtasks: int = Field(default=8, ge=0, le=40)
+    max_auto_tasks_per_day: int = Field(default=20, ge=0, le=500)
+    max_minutes_per_task: int = Field(default=30, ge=1, le=1440)
+    max_requests_per_task: int = Field(default=150, ge=0, le=5000)
+    max_requests_per_day: int = Field(default=1500, ge=0, le=50000)
+    max_model_calls_per_task: int = Field(default=40, ge=0, le=2000)
+    max_new_notes_per_day: int = Field(default=300, ge=0, le=20000)
+    max_storage_mb_per_day: int = Field(default=200, ge=1, le=100000)
+    cooldown_days: int = Field(default=14, ge=0, le=365)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    # Background research uses only models on this computer (Ollama and other local servers), so it never uses
+    # your Claude plan's limits. Switch off to let it use any provider the router allows.
+    local_models_only: bool = True
+
+
 class VoiceConfig(BaseModel):
     enabled: bool = True
     stt: Literal["auto", "whisper", "browser", "off"] = "auto"
@@ -181,6 +237,41 @@ class BackupConfig(BaseModel):
     keep_daily: int = 7
     keep_weekly: int = 6
     keep_monthly: int = 12
+
+
+class IngestConfig(BaseModel):
+    """Limits for archives, folders and batches of files, and the slower analysis that follows a quick first pass."""
+    max_files: int = 2000                 # files in one archive, folder or batch
+    max_total_mb: int = 2048              # their total (uncompressed) size
+    max_compression_ratio: float = 200.0  # an archive member may expand at most this much (zip bombs)
+    min_free_mb: int = 1024               # always leave this much free disk space in the SYNAPSE folder
+    analyze_later: bool = True            # queue the slower pass as a background research task
+
+
+class LibraryConfig(BaseModel):
+    """Large documents (textbooks, long reports, book-length PDFs and EPUBs).
+
+    They are uploaded in resumable pieces or imported from a folder on this computer, then read a few pages at a
+    time by a separate low-priority process in the document-import queue, so SYNAPSE stays responsive. Their pages
+    are searchable one by one with their original page numbers; the vault gets one note per book with its details,
+    contents and how to cite it, not a copy of the full text.
+    """
+    large_file_mb: int = Field(default=32, ge=1, le=200)       # PDFs and EPUBs larger than this go to the library
+    large_pages: int = Field(default=300, ge=20, le=5000)      # ... and PDFs with more pages than this
+    max_document_gb: float = Field(default=4.0, ge=0.1, le=64.0)
+    max_storage_gb: float = Field(default=250.0, ge=1.0, le=100000.0)  # originals SYNAPSE keeps, plus the page index
+    min_free_gb: float = Field(default=5.0, ge=0.5, le=1000.0)  # never fill the disk beyond this
+    chunk_mb: int = Field(default=8, ge=1, le=64)               # size of one upload piece
+    upload_expiry_days: int = Field(default=7, ge=1, le=60)     # unfinished uploads are removed after this
+    max_active_uploads: int = Field(default=4, ge=1, le=32)     # unfinished uploads per device
+    worker_memory_mb: int = Field(default=1024, ge=128, le=16384)  # the reading process is restarted above this
+    pages_per_step: int = Field(default=20, ge=1, le=200)       # pages read between checkpoints
+    step_timeout_s: int = Field(default=180, ge=10, le=3600)    # longest wait for one step
+    restart_worker_pages: int = Field(default=400, ge=20, le=100000)  # fresh reading process after this many pages
+    ocr_scanned_pages: bool = True       # pages without a text layer are read with Tesseract when it is installed
+    import_folders: list[str] = Field(default_factory=list)    # folders other devices may import from (admin only)
+    include_originals_in_backups: bool = False  # library originals are large; they stay in place by default
+    in_process: bool = False             # read in this process (tests; computers that cannot start a process)
 
 
 class LearningConfig(BaseModel):
@@ -208,8 +299,12 @@ class SynapseConfig(BaseModel):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    cortex: CortexConfig = Field(default_factory=CortexConfig)
+    nocturne: NocturneConfig = Field(default_factory=NocturneConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
+    ingest: IngestConfig = Field(default_factory=IngestConfig)
+    library: LibraryConfig = Field(default_factory=LibraryConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     ui: UIConfig = Field(default_factory=UIConfig)

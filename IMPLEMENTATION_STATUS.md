@@ -1,10 +1,17 @@
 # Implementation status
 
-Last updated: 2026-12-10 (version 0.1, working prototype).
+Last updated: 2026-12-10. Version 0.1 is the working prototype (tag `v0.1.0`). Phase II is in progress on
+the `develop` branch: V0.2 and V0.3 are built; V0.4 to V0.6 are not.
 
 Status words in this document:
 
-- **Tested**: an automated test or a recorded browser check shows it working.
+- **Tested**: an automated test or a recorded browser check shows it working. Phase II rows say which kind:
+  - **unit-tested**: one function or class, in isolation;
+  - **integration-tested**: through the app's services, database and vault, or through the HTTP API;
+  - **browser-tested**: in Chromium against a fresh install (`npm run smoke`);
+  - **simulated**: against a simulated model, network, sensor or device.
+- **Real-model-tested** and **tested on physical hardware**: nothing yet. No real language model, Windows PC,
+  iPhone, microphone or GPU was available to the build environment.
 - **Implemented, untested**: the code exists but has not been run in the conditions that matter, such as on
   Windows, on a real iPhone, or with a real AI model.
 - **Partial**: some of it is missing.
@@ -18,14 +25,41 @@ Status words in this document:
   - No Windows machine or real iPhone.
   - No Ollama, so no local language model.
   - Claude Code was not used as a provider, to avoid spending the account's usage on tests.
-  - No Tailscale.
+  - No real Tailscale. `synapse remote` and the trusted tailnet name were tested with simulated `tailscale` output.
   - No Hugging Face downloads, so no Whisper or model2vec models.
 - **Research sources:** checked live against PubMed, OpenAlex, Crossref, arXiv and ClinicalTrials.gov.
   Europe PMC, Semantic Scholar and Wikipedia were not reachable from the build network, so they were tested
   against recorded responses only.
+- **Phase II live check (2026-12-10):** Europe PMC was reachable, though slow (5 to 54 seconds a query) and with
+  occasional 500 and 503 errors. All 24 monitored journals were found in its index, and monitor tasks ran
+  against the live Europe PMC and Crossref. Everything else in Phase II was tested with recorded responses.
 
 That means anything involving a **language model writing text** has been tested only with simulated models.
 The default "no model" mode, which answers with quoted, cited passages, is what was checked end to end.
+
+## Phase II (V0.2 and V0.3)
+
+Each row's acceptance test, and the tests that show it, are in [PHASE2_CHECKLIST.md](PHASE2_CHECKLIST.md).
+
+| Capability | Status | In the app |
+|---|---|---|
+| Claim verification: a verdict, a verbatim quote and its location; abstract-level or full-text basis; five citation states | Unit- and integration-tested | Each note shows its claims' status; a "Check claims" task in the research queue. The quotes and locations are in the API only (`/api/cortex/claims/{id}`) |
+| Evidence certainty (GRADE-inspired, labelled as automated) and consensus categories | Unit-tested | API only |
+| Candidate layer: unverified and AI-written claims are never evidence for new claims | Unit-tested | API only |
+| CORTEX investigation: 13 stages with the agent and provider for each; a short plan for routine questions | Integration-tested with a simulated model and with no model; **not tried with a real model** | Ask → reasoning depth; the appraisal panel |
+| NOCTURNE research queue: three queues, checkpoints, retries with backoff, pause, resume, cancel, dependencies | Integration-tested | Research queue screen (browser-tested) |
+| Schedules: time windows, idle-only, plugged-in-only, CPU and memory ceilings | Unit-tested with simulated sensor readings; battery and idle sensors **untested on Windows** | The research queue shows whether each queue may run and why; schedules are set with `synapse config` |
+| Decomposition of broad requests, with depth and task-count limits | Integration-tested | Sub-tasks shown under their parent |
+| Knowledge gaps in three kinds, deduplicated, with cooldowns and budgets | Integration-tested | Research queue → gaps |
+| Flags and the review center | Integration-tested | Review center (browser-tested) |
+| GENESIS curricula: 10 disciplines, 121 units in 5 levels, 781 concepts, 24 cross-discipline links | Unit-tested (prerequisites must be acyclic) | Curricula screen (browser-tested) |
+| Measured coverage: acquired, indexed, synthesized, verified, connected, awaiting review | Integration-tested | Curricula screen |
+| Learning a unit, level or discipline, planned from the curriculum | Integration-tested | Curricula → Learn this unit or level |
+| Bulk ingestion: ZIP archives with limits, folders, EPUB, RIS, BibTeX, JSON; a quick pass now and analysis later | Integration-tested; browser-tested batches | Add documents |
+| Journal monitoring: 24 journals by ISSN through Europe PMC and Crossref, new items only | Integration-tested with recorded responses; one live run | Research queue → journals to watch |
+| NEXUS workers, resource rules, archive center | **Not built** (V0.4) | |
+| OBSERVATORY, daily briefings, phone research requests, widget data | **Not built** (V0.5) | |
+| FRONTIER: living reviews, hypothesis records | **Not built** (V0.6) | |
 
 ## The 26 acceptance criteria
 
@@ -48,7 +82,7 @@ The default "no model" mode, which answers with quoted, cited passages, is what 
 | 15 | Extract and preserve findings | **Partial** | Deterministic extraction of metadata, sections, effect estimates and confidence intervals is tested, kept apart from AI interpretation. Real journal PDFs vary widely and have barely been tried. |
 | 16 | Search everything | **Tested** | Keyword, filters, graph expansion and the vector search, each result saying why it was found. Vectors here came from the built-in hashing embedder, which matches word forms, not synonyms. The neural model2vec model that the installer adds could not be downloaded in the build environment. |
 | 17 | Edit in Obsidian, see it in SYNAPSE | **Tested** | An edit written to the file appeared in the open note within 2–4 s (smoke test). Not tried with the Obsidian app itself, which writes files the same way. |
-| 18 | Access from the iPhone | **Implemented, untested** | Works in the emulated iPhone (pairing, chat, notes, offline). Not tried on a real iPhone or over Tailscale. |
+| 18 | Access from the iPhone | **Implemented, untested** | Works in the emulated iPhone (pairing, chat, notes, offline). The Tailscale path (Serve check, trusted tailnet name, pairing link with the `https://…ts.net` address, Secure cookie behind Serve) is integration-tested with simulated Tailscale output and browser-tested with simulated Serve headers. Not tried on a real iPhone or a real tailnet. |
 | 19 | Authenticate from another device | **Tested** | Single-use pairing codes, scoped device tokens, lock-out after repeated failures, sign-out (automated and emulated phone) |
 | 20 | Voice interaction | **Implemented, untested** | Push-to-talk upload, local transcription and spoken answers exist. Never run with a real microphone or a real Whisper model. |
 | 21 | Talk to a specialised agent | **Tested without a model** | The chat has an agent picker (SCHOLAR, CRITIC, MENTOR …). Without a model, agents give structured briefings rather than written analysis. |
@@ -85,15 +119,17 @@ The default "no model" mode, which answers with quoted, cited passages, is what 
 | Memory (episodic, semantic, procedural, personal, reflective) | Tested | Partial | No memory-management screen yet; personal memory is only written when you ask |
 | Knowledge graph | Tested | Tested (one view) | The graph API supports focus, paths, timeline, research and project views; the app shows the overall view, find and focus. The other modes and 3D are **not built** in the interface. |
 | Discoveries | Tested | Tested | |
-| Review queue, duplicates, merge, trash | Tested | Not built | Command line: `synapse review`, `duplicates`, `merge`, `trash` |
+| Review queue | Tested | Tested | The review center (Phase II) |
+| Duplicates, merge, trash | Tested | Not built | Command line: `synapse duplicates`, `merge`, `trash` |
 | Learning (flashcards, quizzes, study paths) | Tested | Not built | API only |
 | Projects | Tested | Not built | `synapse project` and the API |
 | Epidemiology calculators | Tested | Not built | `synapse calc`, the API, and Claude over MCP; the R code is generated but not executed in tests |
 | Document upload | Tested | Tested | OCR is implemented but untested with a real Tesseract |
 | Phone: pairing, offline, queue | Tested | Tested (emulated) | Real iPhone untested |
+| Other devices over Tailscale: `synapse remote`, `--serve`, Settings → Devices status | Tested (simulated Tailscale) | Tested (simulated) | Real tailnet untested; see REMOTE_ACCESS.md |
 | Voice | Implemented | Implemented | Untested with real audio and models |
 | Agents | Tested | Tested (picker) | |
 | MCP server for Claude Desktop / Claude Code | Tested | n/a | Never connected to a real Claude Desktop here |
 | Backups and export | Tested | Partial | Back up and export buttons; restore is command line |
 | Outbound activity log | Tested | Tested | Settings → Outbound activity |
-| Windows install and start | Written | n/a | Not run on Windows |
+| Windows install and start | Written | n/a | You reported it running on Windows on 2026-12-10 (an upload was attempted). Not run or measured here. |

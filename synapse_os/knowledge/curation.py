@@ -63,7 +63,17 @@ REVIEW_ACTIONS = {
     "proposed-relation": {"accept": "Accept the relationship", "reject": "Reject the relationship"},
     "low-confidence-claim": {"accept": "I checked it: mark it verified", "reject": "Dispute it"},
     "possible-duplicate": {"reject": "They are different: keep both"},
+    "contradiction": {"accept": "I checked: the claim stands (verified)", "reject": "Mark the claim disputed"},
+    "unsupported-claim": {"accept": "I checked: it is right (verified)", "reject": "Dispute it"},
+    "weak-support": {"accept": "I checked: it is right (verified)", "reject": "Dispute it"},
+    "approval-required": {"accept": "Approve and run it", "reject": "Cancel it"},
+    "research-failure": {"accept": "Try again"},
+    "open-question": {"accept": "Research this"},
+    "missing-foundation": {"accept": "Research this"},
 }
+CLAIM_REVIEW_KINDS = {"low-confidence-claim", "contradiction", "unsupported-claim", "weak-support"}
+TASK_REVIEW_KINDS = {"approval-required", "research-failure"}
+GAP_REVIEW_KINDS = {"open-question", "missing-foundation"}
 
 
 class CurationError(ValueError):
@@ -120,6 +130,16 @@ class CurationService:
     def actions_for(self, kind: str) -> dict[str, str]:
         return {**REVIEW_ACTIONS.get(kind, {}), "done": "Mark as handled", "dismiss": "Dismiss"}
 
+    def actions_for_item(self, item: dict) -> dict[str, str]:
+        """The decisions that apply to this item (a contradiction about no saved claim has no claim to verify)."""
+        data = item.get("data") or {}
+        kind = item["kind"]
+        if (kind in CLAIM_REVIEW_KINDS and not (data.get("note_id") and data.get("block_id"))) or \
+                (kind in TASK_REVIEW_KINDS and not data.get("task_id")) or \
+                (kind in GAP_REVIEW_KINDS and not data.get("gap_id")):
+            return {"done": "Mark as handled", "dismiss": "Dismiss"}
+        return self.actions_for(kind)
+
     def apply_review(self, item: dict, action: str, *, note: str = "", actor: str = "user") -> dict:
         """Carry out a decision on a review item; the decision is written into the note it concerns."""
         if item["status"] != "open":
@@ -128,14 +148,14 @@ class CurationService:
         result: dict[str, Any] = {}
         if action in ("done", "dismiss"):
             self.app.review.resolve(item["id"], note or action, status="resolved" if action == "done" else "dismissed")
-        elif action not in REVIEW_ACTIONS.get(kind, {}):
+        elif action not in self.actions_for_item(item):
             if kind == "possible-duplicate" and action == "accept":
                 raise CurationError("Merging changes notes, so it is done with Merge, which shows what will change "
                                     "first (POST /api/notes/merge, or `synapse merge`).")
             raise CurationError(f"“{action}” does not apply to this kind of item; mark it done or dismiss it.")
         elif kind == "proposed-relation":
             result = self._decide_relation(item, data, accepted=action == "accept", note=note)
-        elif kind == "low-confidence-claim":
+        elif kind in CLAIM_REVIEW_KINDS:
             claim_id = f"{data.get('note_id')}#{data.get('block_id')}"
             status = "user-verified" if action == "accept" else "disputed"
             try:
@@ -147,6 +167,31 @@ class CurationService:
         elif kind == "possible-duplicate":
             self.app.review.resolve(item["id"], note or "not duplicates: both kept", status="resolved")
             result = {"kept_both": True}
+        elif kind in TASK_REVIEW_KINDS:
+            from ..nocturne.store import TaskError
+
+            verb = {"approval-required": {"accept": "approve", "reject": "cancel"},
+                    "research-failure": {"accept": "retry"}}[kind][action]
+            try:
+                task = self.app.nocturne.action(data["task_id"], verb)
+            except LookupError as exc:
+                raise CurationError("That research task no longer exists.") from exc
+            except TaskError as exc:
+                raise CurationError(str(exc)) from exc
+            self.app.review.resolve(item["id"], note or {"approve": "approved", "cancel": "cancelled",
+                                                          "retry": "retried"}[verb])
+            result = {"task": {k: task.get(k) for k in ("id", "title", "state")}}
+        elif kind in GAP_REVIEW_KINDS:
+            from ..nocturne.store import TaskError
+
+            try:
+                out = self.app.nocturne.research_gap(data["gap_id"])
+            except LookupError as exc:
+                raise CurationError("That knowledge gap no longer exists.") from exc
+            except TaskError as exc:
+                raise CurationError(str(exc)) from exc
+            self.app.review.resolve(item["id"], note or "research queued")
+            result = {"task": {k: out["task"].get(k) for k in ("id", "title", "state")}, "duplicate": out["duplicate"]}
         self.app.sentinel.audit(actor, f"review-{action}", item["id"], truncate(f"{kind}: {item['title']}", 200))
         return {"item": self.app.review.get(item["id"]), "result": result}
 
@@ -547,7 +592,7 @@ class CurationService:
         self.app.indexer.index_path(other["path"])
         self.app.indexer.resolve_links()
         self.db.execute("DELETE FROM layout_positions WHERE node_id = ?", (other["id"],))
-        resolved = self.app.review.resolve_by_key_prefix(f"claim:{other['id']}#", "note merged")
+        resolved = self.app.review.resolve_for_claim(other["id"], "", "note merged")
         resolved += self.app.review.resolve_by_key_prefix(f"rel:{other['id']}:", "note merged")
         resolved += self.db.execute(
             "UPDATE review_items SET status = 'resolved', resolution = 'merged', resolved = ? WHERE status = 'open' "

@@ -26,6 +26,8 @@ dependencies = [
   "beautifulsoup4>=4.12",
   "networkx>=3.2",
   "defusedxml>=0.7",
+  # CPU, memory and battery readings, so background research can wait while the computer is busy (BSD licence)
+  "psutil>=5.9",
   # Operating-system credential store (Windows Credential Manager / macOS Keychain) for API keys
   "keyring>=25",
   # Model Context Protocol: the zero-cost way to use SYNAPSE from Claude Desktop / Claude Code
@@ -54,7 +56,8 @@ synapse = "synapse_os.cli:main"
 include = ["synapse_os*"]
 
 [tool.setuptools.package-data]
-synapse_os = ["db/migrations/*.sql", "static/**/*", "vault/templates/*.md", "assets/*"]
+synapse_os = ["db/migrations/*.sql", "library/migrations/*.sql", "static/**/*", "vault/templates/*.md", "assets/*", "genesis/curricula/*.yaml",
+              "genesis/curricula/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

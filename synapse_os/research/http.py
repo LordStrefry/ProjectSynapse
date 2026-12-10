@@ -57,8 +57,47 @@ def private_scope(active: bool = True):
         PRIVATE_SCOPE.reset(token)
 
 
+class RequestBudget:
+    """How many outside requests a research task may still make. Shared by the threads of one task."""
+
+    def __init__(self, limit: int | None, *, used: int = 0):
+        self.limit = limit
+        self.used = used
+        self.hosts: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def exhausted(self) -> bool:
+        return self.limit is not None and self.used >= self.limit
+
+    def spend(self, host: str) -> None:
+        with self._lock:
+            if self.limit is not None and self.used >= self.limit:
+                raise BudgetExhausted(f"this research task has used all {self.limit} of its outside requests")
+            self.used += 1
+            self.hosts[host] = self.hosts.get(host, 0) + 1
+
+
+# Set while a NOCTURNE task runs: every request that leaves the computer (cache hits do not) is counted against it.
+REQUEST_BUDGET: contextvars.ContextVar[RequestBudget | None] = contextvars.ContextVar("synapse_request_budget",
+                                                                                      default=None)
+
+
+@contextlib.contextmanager
+def request_budget(budget: RequestBudget | None):
+    token = REQUEST_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        REQUEST_BUDGET.reset(token)
+
+
 class NetworkUnavailable(RuntimeError):
     """No route to the service (offline, DNS failure, blocked by a firewall/proxy)."""
+
+
+class BudgetExhausted(NetworkUnavailable):
+    """A research task reached its limit of outside requests (treated like an unreachable source)."""
 
 
 class SourceHTTPError(RuntimeError):
@@ -136,8 +175,8 @@ class PoliteClient:
             "INSERT OR REPLACE INTO http_cache(key, url, status, headers, body, fetched, expires) VALUES(?,?,?,?,?,?,?)",
             (key, resp.url, resp.status, json.dumps(resp.headers), resp.body, iso(), expires))
 
-    def _client(self, follow_redirects: bool = True) -> httpx.Client:
-        return httpx.Client(timeout=httpx.Timeout(self.config.research.timeout_seconds, connect=10.0),
+    def _client(self, follow_redirects: bool = True, timeout: float | None = None) -> httpx.Client:
+        return httpx.Client(timeout=httpx.Timeout(timeout or self.config.research.timeout_seconds, connect=10.0),
                             follow_redirects=follow_redirects, headers={"User-Agent": self.user_agent},
                             transport=self.transport)
 
@@ -172,7 +211,7 @@ class PoliteClient:
     def get(self, url: str, *, params: dict | None = None, headers: dict | None = None, purpose: str = "research",
             summary: str = "", ttl_hours: float | None = None, check_robots: bool = False,
             interval: float | None = None, retries: int = 1, secret_params: tuple[str, ...] = (),
-            follow_redirects: bool = True) -> Response:
+            follow_redirects: bool = True, timeout: float | None = None) -> Response:
         """GET with politeness, logging and caching. With ``follow_redirects=False`` a 3xx response is returned
         as is, so callers fetching user-supplied URLs can vet each hop before following it."""
         full = url + ("?" + urlencode(params, doseq=True) if params else "")
@@ -194,6 +233,9 @@ class PoliteClient:
             self.sentinel.log_transmission(channel="research", destination=host, purpose=purpose, summary=summary,
                                            allowed=False, reason="robots.txt disallows this URL")
             raise RobotsDisallowed(f"robots.txt of {host} disallows fetching this page")
+        budget = REQUEST_BUDGET.get()
+        if budget is not None:
+            budget.spend(host)
         attempt = 0
         while True:
             with self._host_lock(host):
@@ -201,7 +243,7 @@ class PoliteClient:
                 self.sentinel.log_transmission(channel="research", destination=host, purpose=purpose,
                                                summary=summary or logged_url[:200], bytes_out=len(logged_url))
                 try:
-                    with self._client(follow_redirects) as client:
+                    with self._client(follow_redirects, timeout) as client:
                         with client.stream("GET", full, headers=headers or {}) as resp:
                             chunks, size = [], 0
                             for chunk in resp.iter_bytes():

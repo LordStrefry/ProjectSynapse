@@ -1,0 +1,92 @@
+id: materials
+title: Materials science and engineering
+aliases: [materials science, materials engineering]
+domains: [materials-science, chemistry, physics, 3d-printing]
+summary: >
+  Why materials behave as they do: structure and defects, mechanical properties, metals and alloys, polymers,
+  ceramics, composites, corrosion, semiconductors, nanomaterials and biomaterials.
+references:
+  - {title: "3.091 Introduction to Solid-State Chemistry", publisher: MIT OpenCourseWare}
+  - {title: "DoITPoMS teaching and learning packages", publisher: "University of Cambridge"}
+units:
+  - id: mat.foundations
+    title: Materials and their properties
+    level: introductory
+    area: Material properties
+    concepts: [Materials science, "Stress (mechanics)|Stress", "Strain (mechanics)|Strain", Elastic modulus, Density, Hardness]
+    equations: ["σ = F / A", "ε = ΔL / L0", "σ = E·ε (Hooke's law, elastic region)"]
+    requires: [phys.mechanics, chem.atoms]
+  - id: mat.structure
+    title: Crystal structure and defects
+    level: undergraduate
+    area: Crystallography
+    concepts: [Crystal structure, Unit cell, Bravais lattice, Miller index, Crystallographic defect, Dislocation, Grain boundary, X-ray crystallography, "Bragg's law"]
+    equations: ["n·λ = 2·d·sin(θ)"]
+    requires: [mat.foundations, chem.bonding]
+  - id: mat.mechanical
+    title: Mechanical behaviour
+    level: undergraduate
+    area: Material properties
+    concepts: [Tensile testing, Yield (engineering)|Yield strength, Ductility, Toughness, "Fatigue (material)|Fatigue", "Creep (deformation)|Creep", Fracture mechanics]
+    requires: [mat.structure]
+  - id: mat.metallurgy
+    title: Metals, alloys and phase diagrams
+    level: advanced-undergraduate
+    area: Metallurgy
+    concepts: [Metallurgy, Alloy, Phase diagram, Iron–carbon phase diagram, Steel, Heat treating, Diffusion, Strengthening mechanisms of materials]
+    equations: ["J = -D·dC/dx (Fick's first law)"]
+    requires: [mat.structure, chem.physical]
+  - id: mat.polymers
+    title: Polymers
+    level: advanced-undergraduate
+    area: Polymers
+    concepts: [Polymer, Monomer, Polymerization, Glass transition, Thermoplastic, Thermosetting polymer, Viscoelasticity]
+    requires: [chem.organic, mat.foundations]
+  - id: mat.ceramics
+    title: Ceramics and glasses
+    level: advanced-undergraduate
+    area: Ceramics
+    concepts: [Ceramic, Sintering, Glass, Brittleness, Refractory]
+    requires: [mat.structure]
+  - id: mat.composites
+    title: Composite materials
+    level: advanced-undergraduate
+    area: Composites
+    concepts: [Composite material, Fibre-reinforced plastic, Rule of mixtures, Anisotropy]
+    equations: ["Ec = Vf·Ef + Vm·Em (rule of mixtures, loading along the fibres)"]
+    requires: [mat.mechanical, mat.polymers]
+  - id: mat.corrosion
+    title: Corrosion
+    level: advanced-undergraduate
+    area: Corrosion
+    concepts: [Corrosion, Electrochemical cell, Galvanic corrosion, Passivation (chemistry)|Passivation, Cathodic protection, Pourbaix diagram]
+    requires: [chem.general, mat.metallurgy]
+  - id: mat.semiconductors
+    title: Semiconductor materials
+    level: graduate
+    area: Semiconductor materials
+    topics: [semiconductors]
+    concepts: [Semiconductor, Band gap, Electronic band structure, Doping (semiconductor)|Doping, P–n junction, Transistor, Photovoltaic effect]
+    requires: [phys.quantum, mat.structure]
+  - id: mat.nano
+    title: Nanomaterials
+    level: graduate
+    area: Nanotechnology
+    concepts: [Nanotechnology, Nanomaterials, Quantum dot, Carbon nanotube, Graphene, Self-assembly]
+    requires: [mat.semiconductors, chem.physical]
+  - id: mat.biomaterials
+    title: Biomaterials
+    level: graduate
+    area: Biomaterials
+    concepts: [Biomaterial, Biocompatibility, Implant (medicine)|Medical implant, Hydrogel, Tissue engineering, Biodegradable polymer]
+    requires: [mat.polymers, bio.physiology]
+  - id: mat.research
+    title: Research frontiers in materials
+    level: research
+    area: Research
+    concepts: [Computational materials science, High-entropy alloy, 3D printing|Additive manufacturing]
+    open:
+      - What mechanism produces high-temperature superconductivity in cuprates
+      - Whether a superconductor can work at room temperature and ambient pressure
+      - How to predict a material's properties reliably from its composition and processing
+    requires: [mat.semiconductors, mat.metallurgy]

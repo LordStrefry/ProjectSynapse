@@ -77,6 +77,11 @@ def classify_design(record: SourceRecord) -> tuple[str, str]:
             if re.search(pattern, t):
                 if design == "preprint":
                     break
+                if design == "narrative-review":
+                    # "Review" is a generic article type; a systematic review or meta-analysis says so in its text.
+                    for key, rule in SYNTHESIS_RULES[:2]:
+                        if re.search(rule, text, re.S):
+                            return key, f"publication type '{t}'; keywords in title/abstract"
                 if design == "observational":
                     for key, rule in KEYWORD_RULES:
                         if key in OBSERVATIONAL and re.search(rule, text, re.S):
@@ -91,8 +96,9 @@ def classify_design(record: SourceRecord) -> tuple[str, str]:
         return "narrative-review", "the title calls it a review" + suffix
     for design, pattern in KEYWORD_RULES:
         if re.search(pattern, text, re.S):
-            if design == "animal" and re.search(r"\b(?:patients?|participants?|children|adults|humans?)\b", text):
-                continue  # human study that mentions animals in passing
+            if design == "animal" and not re.search(pattern, (record.title or "").lower()) and \
+                    re.search(r"\b(?:patients?|participants?|children|adults|humans?)\b", text):
+                continue  # human study that mentions animals in passing (a title naming the animal settles it)
             return design, "keywords in title/abstract" + suffix
     if weak and len(record.abstract or "") < 600:
         return "expert-opinion", f"publication type '{weak}'"

@@ -1,0 +1,97 @@
+id: energy-engineering
+title: Energy science and engineering
+aliases: [energy and engineering]
+domains: [energy, mechanical-engineering, electrical-engineering, robotics, aerospace, nuclear-science, 3d-printing]
+summary: >
+  Turning science into working systems: energy and its conversion, power systems and storage, nuclear energy;
+  engineering design, mechanics of structures, circuits, control, manufacturing, robotics and aerospace.
+references:
+  - {title: "Sustainable Energy - Without the Hot Air", publisher: "David MacKay (free edition online)"}
+  - {title: "Engineering Statics: Open and Interactive", publisher: "Baker and Haynes (open textbook)"}
+  - {title: "University Physics, Volumes 1-3", publisher: OpenStax}
+units:
+  - id: energy.foundations
+    title: Energy and power
+    level: introductory
+    area: Energy science
+    concepts: [Energy, "Power (physics)|Power", Energy transformation|Energy conversion, Energy conversion efficiency|Efficiency, Fossil fuel, Renewable energy]
+    equations: ["P = E / t", "efficiency = useful output / input"]
+    requires: [phys.mechanics]
+  - id: eng.foundations
+    title: Engineering design and statics
+    level: introductory
+    area: Engineering fundamentals
+    concepts: [Engineering design process, Dimensional analysis, Free body diagram, Statics, Factor of safety]
+    requires: [phys.mechanics, math.algebra]
+  - id: energy.systems
+    title: Power generation, grids and storage
+    level: undergraduate
+    area: Energy systems
+    topics: [renewable energy, power systems]
+    concepts: [Electricity generation, Electrical grid, Carnot cycle|Carnot efficiency, Solar power, Wind power, Hydroelectricity, Energy storage, Electric battery|Battery]
+    equations: ["η_Carnot = 1 - Tc / Th", "P_wind = ½·ρ·A·v^3 (power in the wind; turbines extract at most 16/27 of it, the Betz limit)"]
+    requires: [energy.foundations, phys.thermodynamics, phys.electromagnetism]
+  - id: eng.mechanical
+    title: Mechanics of structures and machines
+    level: undergraduate
+    area: Mechanical engineering
+    concepts: [Strength of materials, Beam (structure)|Beam, Bending, Heat transfer, Machine element]
+    equations: ["σ = M·y / I (bending stress)"]
+    requires: [eng.foundations, mat.foundations, math.calculus]
+  - id: eng.electrical
+    title: Electric circuits and signals
+    level: undergraduate
+    area: Electrical engineering
+    concepts: [Electrical network|Electric circuit, "Ohm's law", "Kirchhoff's circuit laws", Capacitor, Inductor, Alternating current, Signal processing]
+    equations: ["V = I·R", "sum of currents into a node = 0"]
+    requires: [phys.electromagnetism, math.calculus]
+  - id: energy.nuclear
+    title: Nuclear energy
+    level: advanced-undergraduate
+    area: Nuclear energy
+    concepts: [Nuclear reactor, Nuclear fuel cycle, Neutron moderator, Radioactive waste, Nuclear safety and security|Nuclear safety, Fusion power]
+    requires: [phys.nuclear, energy.systems]
+  - id: eng.control
+    title: Control systems
+    level: advanced-undergraduate
+    area: Control systems
+    concepts: [Control theory, Feedback, Proportional–integral–derivative controller|PID controller, Transfer function, BIBO stability|Stability (control), Sensor]
+    requires: [eng.electrical, math.differential-equations]
+  - id: eng.manufacturing
+    title: Manufacturing and additive manufacturing
+    level: advanced-undergraduate
+    area: Manufacturing
+    topics: [3d printing, additive manufacturing]
+    concepts: [Manufacturing, 3D printing|Additive manufacturing, Fused filament fabrication, Computer-aided design, Engineering tolerance, Injection moulding]
+    requires: [eng.mechanical, mat.polymers]
+  - id: energy.transition
+    title: Energy systems analysis
+    level: graduate
+    area: Energy systems
+    concepts: [Energy transition, Life-cycle assessment, Levelized cost of electricity, Carbon capture and storage, Hydrogen economy, Smart grid]
+    requires: [energy.systems]
+  - id: eng.robotics
+    title: Robotics
+    level: graduate
+    area: Robotics
+    concepts: [Robot kinematics, Actuator, Motion planning|Path planning, Robot control, Simultaneous localization and mapping]
+    requires: [eng.control, ai.machine-learning]
+  - id: eng.aerospace
+    title: Aerospace engineering
+    level: graduate
+    area: Aerospace
+    topics: [aerospace engineering]
+    concepts: [Aerodynamics, "Lift (force)|Lift", "Drag (physics)|Drag", Rocket engine|Rocket propulsion, Orbital mechanics, Tsiolkovsky rocket equation]
+    equations: ["Δv = ve·ln(m0 / mf)"]
+    requires: [phys.fluids, phys.mechanics-advanced]
+  - id: energy-engineering.research
+    title: Research frontiers in energy and engineering
+    level: research
+    area: Research
+    concepts: [Grid energy storage, Fusion power, Autonomous robot]
+    open:
+      - How to produce sustained, economical electricity from controlled nuclear fusion
+      - How to store renewable electricity cheaply for days to seasons
+      - How to make steel and cement with low carbon emissions at scale
+      - How to make autonomous machines reliable in unstructured environments
+    requires: [energy.transition, energy.nuclear, eng.robotics]

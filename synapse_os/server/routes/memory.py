@@ -128,11 +128,30 @@ def claim_status(claim_id: str, body: StatusBody, app=Depends(core), dev: Device
 # ---------------------------------------------------------------------------------------------- review queue
 @router.get("/review")
 def review(app=Depends(core), dev: Device = Depends(require("read")), status: str | None = "open",
-           kind: str | None = None, limit: int = 200):
-    items = app.review.list(status=status or None, kind=kind, limit=max(1, min(limit, 1000)))
+           kind: str | None = None, category: str | None = None, severity: str | None = None,
+           origin: str | None = None, snoozed: bool = False, limit: int = 200):
+    items = app.review.list(status=status or None, kind=kind, category=category or None, severity=severity or None,
+                            origin=origin or None, include_snoozed=snoozed, limit=max(1, min(limit, 1000)))
     for item in items:
-        item["actions"] = app.curation.actions_for(item["kind"]) if item["status"] == "open" else {}
-    return {"items": items, "counts": app.review.counts()}
+        item["actions"] = app.curation.actions_for_item(item) if item["status"] == "open" else {}
+    return {"items": items, "counts": app.review.counts(), "summary": app.review.summary()}
+
+
+class SnoozeBody(BaseModel):
+    days: int = Field(default=7, ge=1, le=365)
+
+
+@router.post("/review/{item_id}/snooze")
+def review_snooze(item_id: str, body: SnoozeBody, app=Depends(core), dev: Device = Depends(require("write"))):
+    """Hide an open item for a while; it comes back by itself."""
+    from datetime import timedelta
+
+    from ...util import iso, utcnow
+
+    until = iso(utcnow() + timedelta(days=body.days))
+    if not app.review.snooze(item_id, until):
+        raise HTTPException(404, "No open review item with that id")
+    return {"item": app.review.get(item_id)}
 
 
 class ReviewAction(BaseModel):

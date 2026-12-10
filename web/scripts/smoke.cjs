@@ -106,6 +106,15 @@ async function main() {
 
   const init = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "init", "--vault", VAULT], { cwd: ROOT, encoding: "utf8" });
   if (init.status !== 0) throw new Error(`synapse init failed:\n${init.stdout}\n${init.stderr}`);
+  // One flag in the review center, as the research engine would raise it, so the review screen has something to decide.
+  const seed = spawnSync(PYTHON, ["-c", [
+    "import sys",
+    "from synapse_os.app import Synapse",
+    "app = Synapse(sys.argv[1])",
+    "app.review.add('open-question', 'Smoke test flag', 'Raised by the smoke test to check the review center.',",
+    "               dedupe_key='smoke:flag', origin='system')",
+  ].join("\n"), HOME], { cwd: ROOT, encoding: "utf8" });
+  if (seed.status !== 0) throw new Error(`could not add the review item:\n${seed.stdout}\n${seed.stderr}`);
 
   const port = await freePort();
   server = spawn(PYTHON, ["-m", "synapse_os", "--home", HOME, "start", "--no-browser", "--port", String(port)], {
@@ -226,6 +235,99 @@ async function main() {
     await page.locator('[aria-label="Selected note"]', { hasText: TITLE }).waitFor({ timeout: 15000 });
   });
 
+  await check("queue research, pause it, resume it and cancel it", async () => {
+    await page.goto(base + "/research");
+    await page.getByLabel("What should SYNAPSE research or learn?").fill("Learn the basics of enzyme kinetics");
+    await page.getByRole("button", { name: "Queue research" }).click();
+    const row = page.locator(".task-row", { hasText: "enzyme kinetics" });
+    await row.waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=20");
+    const task = tasks.find((t) => /enzyme kinetics/.test(t.request));
+    if (!task) throw new Error("the task is not in the queue");
+    for (const [button, state] of [["Pause", "paused"], ["Resume", null], ["Cancel", "cancelled"]]) {
+      await row.getByRole("button", { name: button }).click();
+      await page.waitForFunction(async ([id, want]) => {
+        const r = await fetch(`/api/tasks/${id}`);
+        const t = (await r.json()).task;
+        return want ? t.state === want : t.state !== "paused";
+      }, [task.id, state], { timeout: 15000 });
+      if (state === "cancelled") break;
+    }
+    await page.getByRole("tab", { name: /Failed or cancelled/ }).click();
+    await page.locator(".task-row", { hasText: "enzyme kinetics" }).getByText("Cancelled", { exact: true }).waitFor({ timeout: 15000 });
+  });
+
+  await check("watch particular journals from the research form", async () => {
+    await page.goto(base + "/research");
+    await page.getByText("Watch particular journals").click();
+    await page.getByRole("button", { name: "NEJM", exact: true }).click();
+    await page.getByRole("button", { name: "The Lancet", exact: true }).click();
+    await page.getByText("Watch particular journals · NEJM, The Lancet").waitFor({ timeout: 5000 });
+    await page.getByLabel("What should SYNAPSE research or learn?").fill("Antimicrobial resistance");
+    await page.getByRole("button", { name: "Queue research" }).click();
+    await page.locator(".task-row", { hasText: "(journals: NEJM, The Lancet)" }).waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=20");
+    const task = tasks.find((t) => t.request === "Antimicrobial resistance (journals: NEJM, The Lancet)");
+    if (!task) throw new Error("the journals were not added to the request");
+    if (task.kind !== "monitor" || task.recurrence !== "weekly") throw new Error(`not a weekly monitor: ${task.kind}`);
+  });
+
+  await check("curricula show measured coverage and queue a unit", async () => {
+    const summary = await api("/api/genesis");
+    await page.goto(base + "/curricula");
+    const tile = page.locator(".stat", { hasText: "Curriculum concepts" }).locator(".stat-value");
+    await tile.waitFor({ timeout: 15000 });
+    const shown = Number((await tile.innerText()).replace(/[^0-9]/g, ""));
+    if (shown !== summary.totals.concepts) throw new Error(`shows ${shown} concepts, the API counts ${summary.totals.concepts}`);
+    const withNote = Number((await page.locator(".stat", { hasText: "With a note" }).locator(".stat-value").innerText()).replace(/[^0-9]/g, ""));
+    if (withNote !== summary.totals.acquired) throw new Error(`shows ${withNote} with a note, the API counts ${summary.totals.acquired}`);
+    await page.getByRole("link", { name: "Epidemiology and public health" }).click();
+    const unit = page.locator(".unit-card").filter({ has: page.locator(".unit-title", { hasText: /^Foundations of epidemiology$/ }) });
+    await unit.waitFor({ timeout: 15000 });
+    await unit.getByRole("button", { name: "Learn this unit" }).click();
+    await page.getByText(/Queued for tonight|Already in the research queue/).first().waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=50");
+    if (!tasks.some((t) => t.kind === "learn" && /Foundations of epidemiology/i.test(t.request)))
+      throw new Error("no learning task for the unit");
+  });
+
+  await check("the review center shows a flag and records the decision", async () => {
+    await page.goto(base + "/review");
+    const card = page.locator(".review-card", { hasText: "Smoke test flag" });
+    await card.waitFor({ timeout: 15000 });
+    await card.getByRole("button", { name: "Mark as handled" }).click();
+    await card.waitFor({ state: "detached", timeout: 15000 });
+    const { items } = await api("/api/review?status=resolved");
+    if (!items.some((i) => i.title === "Smoke test flag")) throw new Error("the decision was not recorded");
+  });
+
+  await check("a ZIP archive and a folder are added as batches", async () => {
+    const zipPath = path.join(TMP, "smoke-library.zip");
+    const folderPath = path.join(TMP, "Smoke folder");
+    fs.mkdirSync(path.join(folderPath, "sub"), { recursive: true });
+    fs.writeFileSync(path.join(folderPath, "vectors.md"), "# Smoke vectors\n\nAedes aegypti transmits dengue virus.\n");
+    fs.writeFileSync(path.join(folderPath, "sub", "serotypes.md"), "# Smoke serotypes\n\nThere are four dengue serotypes.\n");
+    const made = spawnSync(PYTHON, ["-c", [
+      "import sys, zipfile",
+      "z = zipfile.ZipFile(sys.argv[1], 'w')",
+      "z.writestr('papers/smoke-a.md', '# Smoke archive A\\n\\nNon-neutralizing antibodies can enhance dengue.\\n')",
+      "z.writestr('papers/smoke-b.md', '# Smoke archive B\\n\\nWolbachia reduces dengue transmission in trials.\\n')",
+      "z.writestr('papers/run.exe', 'MZ')",
+      "z.close()",
+    ].join("\n"), zipPath]);
+    if (made.status !== 0) throw new Error("could not make the test archive: " + made.stderr);
+    await page.goto(base + "/ingest");
+    await page.locator('input[type="file"]').first().setInputFiles(zipPath);
+    const archive = page.locator(".ingest-item", { hasText: "smoke-library.zip" });
+    await archive.locator(".batch").getByText("2 added").waitFor({ timeout: 30000 });
+    await archive.getByText("Not added (1)").waitFor({ timeout: 5000 });
+    await page.locator('input[type="file"][webkitdirectory]').setInputFiles(folderPath);
+    const batch = page.locator(".ingest-item", { hasText: "Smoke folder" });
+    await batch.locator(".batch").getByText("2 added").waitFor({ timeout: 30000 });
+    const { batches } = await api("/api/ingest/batches");
+    if (batches.length < 2 || !batches.some((b) => b.task)) throw new Error("the batches or their analysis task are missing");
+  });
+
   await check("discoveries open", async () => {
     await page.goto(base + "/discover");
     await page.locator("h1").first().waitFor({ timeout: 15000 });
@@ -234,6 +336,19 @@ async function main() {
   await check("the device list shows this computer", async () => {
     await page.goto(base + "/settings");
     await page.getByText("This computer").first().waitFor({ timeout: 15000 });
+  });
+
+  await check("settings say whether other devices can reach SYNAPSE, from Tailscale's real state", async () => {
+    await page.goto(base + "/settings");
+    const box = page.locator(".remote-access");
+    await box.getByText("Reach SYNAPSE from your other devices").waitFor({ timeout: 15000 });
+    const remote = await (await page.request.get(base + "/api/system/remote")).json();
+    // whatever this computer has, the box shows the server's own reading of it, not a canned message
+    if (remote.problems.length === 0) await box.getByText(remote.summary, { exact: true }).waitFor({ timeout: 10000 });
+    for (const p of remote.problems) await box.getByText(p.text, { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole("button", { name: "Create pairing code" }).click();
+    if (remote.url) await page.getByText(remote.url).first().waitFor({ timeout: 10000 });
+    else await page.getByText("This address only works on this computer").waitFor({ timeout: 10000 });
   });
 
   await check("forget the note: it leaves the vault, the API and search", async () => {
