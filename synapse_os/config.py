@@ -146,7 +146,7 @@ class ResearchConfig(BaseModel):
     sources: list[str] = Field(
         default_factory=lambda: [
             "europepmc", "pubmed", "openalex", "crossref", "arxiv", "semanticscholar",
-            "clinicaltrials", "wikipedia",
+            "clinicaltrials", "wikipedia", "openfda", "searxng",
         ]
     )
     max_results_per_source: int = 8

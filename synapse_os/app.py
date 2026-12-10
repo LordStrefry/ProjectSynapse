@@ -75,6 +75,12 @@ class Synapse:
         return AIRouter(self.config, self.sentinel, self.secrets.get)
 
     @cached_property
+    def research(self):
+        from .research import ResearchEngine
+
+        return ResearchEngine(self)
+
+    @cached_property
     def search(self):
         from .search import SearchService
 
@@ -95,6 +101,8 @@ class Synapse:
             self.ai.reload(config)
         if "search" in self.__dict__:
             self.search.reload_config(config)
+        if "research" in self.__dict__:
+            self.research.reload_config(config)
 
     def init_vault(self) -> list[str]:
         created = bootstrap_vault(self.config.vault_path)
