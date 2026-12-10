@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,63}$")
 _CONFLICT_NAME_RE = re.compile(r"(?i)(sync-conflict|conflicted copy|\(conflict\)|\bconflict \d|\.conflict)")
 CHUNK_TARGET = 1100
+# Bump when the layout of derived tables changes; startup then rebuilds them from the vault.
+DERIVED_VERSION = 2
 
 
 @dataclass
@@ -327,10 +329,10 @@ class Indexer:
                 confidence = None
             conn.execute(
                 """INSERT OR REPLACE INTO claims(id, note_id, block_id, text, status, evidence, confidence, sources, by,
-                   added, line, attrs) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   added, line, attrs, hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (claim_id, note_id, claim.block_id, claim.text, attrs.get("status") or "user-asserted",
                  attrs.get("evidence"), confidence, dumps(_dedupe(sources)), attrs.get("by") or "user",
-                 attrs.get("added"), claim.line, dumps(attrs)),
+                 attrs.get("added"), claim.line, dumps(attrs), sha256_text(claim.text)),
             )
             conn.execute("INSERT INTO claims_fts(claim_id, text) VALUES(?,?)", (claim_id, claim.text))
 
@@ -440,8 +442,9 @@ class Indexer:
             if not text:
                 continue
             conn.execute(
-                "INSERT OR REPLACE INTO memories(id, kind, note_id, ref, text, created, updated, privacy) VALUES(?,?,?,?,?,?,?,?)",
-                (memory_id, kind, note_id, ref, text[:2000], created, updated, privacy),
+                "INSERT OR REPLACE INTO memories(id, kind, note_id, ref, text, created, updated, privacy, hash) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (memory_id, kind, note_id, ref, text[:2000], created, updated, privacy, sha256_text(text[:2000])),
             )
             conn.execute("INSERT INTO memories_fts(memory_id, text) VALUES(?,?)", (memory_id, text[:2000]))
 

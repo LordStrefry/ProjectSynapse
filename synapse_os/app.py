@@ -56,6 +56,12 @@ class Synapse:
         return NoteService(self.fs, self.db, self.indexer, assign_ids=self.config.vault.assign_ids,
                            default_privacy=self.config.privacy.default_privacy)
 
+    @cached_property
+    def search(self):
+        from .search import SearchService
+
+        return SearchService(self.db, self.config)
+
     # ------------------------------------------------------------------ lifecycle
     def save_config(self) -> None:
         save_config(self.paths, self.config)
@@ -68,12 +74,26 @@ class Synapse:
         """Prepare the vault and indexes. Safe to call repeatedly."""
         created = self.init_vault()
         removed_tmp = self.fs.cleanup_temp_files()
-        report = self.indexer.full_scan()
+        report = self.refresh_index()
         if watch if watch is not None else self.config.vault.watch:
             self.start_watcher()
         if background:
             self.start_background_workers()
         return {"created": created, "temp_files_removed": removed_tmp, "scan": report.as_dict()}
+
+    def refresh_index(self):
+        """Bring derived tables up to date with the vault (incremental; full rebuild after format changes)."""
+        from .vault.indexer import DERIVED_VERSION
+
+        if not self.config.vault_path.exists():
+            from .vault.indexer import ScanReport
+
+            return ScanReport()
+        if self.db.get_meta("derived_version") != str(DERIVED_VERSION):
+            report = self.indexer.rebuild()
+            self.db.set_meta("derived_version", str(DERIVED_VERSION))
+            return report
+        return self.indexer.full_scan()
 
     def start_watcher(self) -> None:
         if self._watcher is not None:
