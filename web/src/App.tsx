@@ -16,6 +16,7 @@ import { Ingest } from "./views/Ingest";
 import { NewNote, NoteView, Notes } from "./views/Notes";
 import { Pairing } from "./views/Pairing";
 import { Settings } from "./views/Settings";
+import { pairCodeFromHash } from "./lib/pairing";
 
 export interface Device {
   id: string;
@@ -58,11 +59,11 @@ export function App() {
   }, [motion]);
 
   const boot = useCallback(async () => {
-    const m = /[#&]pair=([A-Za-z0-9-]{4,})/.exec(location.hash);
-    if (m) {
+    const code = pairCodeFromHash(location.hash);
+    if (code) {
       history.replaceState(null, "", location.pathname + location.search); // the code must not stay in the URL
       try {
-        const r = await post<{ device: Device }>("/api/auth/pair", { code: m[1], name: deviceName(), kind: isMobileUA() ? "phone" : "browser" });
+        const r = await post<{ device: Device }>("/api/auth/pair", { code, name: deviceName(), kind: isMobileUA() ? "phone" : "browser" });
         localStorage.setItem("synapse.device", JSON.stringify(r.device));
         setAuth({ phase: "ready", device: r.device });
         toast(`Paired as “${r.device.name}”.`, "good");

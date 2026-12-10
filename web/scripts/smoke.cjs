@@ -1,0 +1,268 @@
+#!/usr/bin/env node
+// Browser smoke test for SYNAPSE.
+//
+// Starts a fresh SYNAPSE with a temporary home and vault, signs in with the link `synapse start`
+// prints, and checks the main screens in a real browser (Chromium through Playwright):
+// dashboard numbers, creating a note, an edit made on disk appearing in the open note, search,
+// a question answered from your own notes, the graph, discoveries and the device list.
+//
+//   cd web && npm run smoke
+//
+// Needs Playwright with Chromium, a development tool SYNAPSE itself does not use. If
+// `require("playwright")` fails, install it once: npm install --no-save playwright && npx playwright install chromium
+//
+// Environment:
+//   SYNAPSE_PYTHON  the Python that has SYNAPSE installed
+//                   (default: ../.venv/bin/python, or ..\.venv\Scripts\python.exe on Windows)
+//   KEEP=1          keep the temporary folder (its path is printed) to look at the vault afterwards
+//   HEADED=1        show the browser window
+//
+// External research is switched off for the question, so the test needs no internet connection,
+// asks no outside service anything and costs nothing.
+
+const { spawn, spawnSync } = require("child_process");
+const fs = require("fs");
+const net = require("net");
+const os = require("os");
+const path = require("path");
+
+let chromium;
+try {
+  ({ chromium } = require("playwright"));
+} catch {
+  console.error("Playwright is not installed. Run: npm install --no-save playwright && npx playwright install chromium");
+  process.exit(2);
+}
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON =
+  process.env.SYNAPSE_PYTHON ||
+  (process.platform === "win32" ? path.join(ROOT, ".venv", "Scripts", "python.exe") : path.join(ROOT, ".venv", "bin", "python"));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "synapse-smoke-"));
+const HOME = path.join(TMP, "home");
+const VAULT = path.join(TMP, "vault");
+const TITLE = "Smoke Test Concept";
+const DISK_MARK = "This sentence was added on disk.";
+
+const results = [];
+let server = null;
+let browser = null;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+let page = null;
+let serverOutput = () => "";
+
+async function check(name, fn) {
+  const t0 = Date.now();
+  try {
+    const detail = await fn();
+    results.push({ name, ok: true });
+    console.log(`  ok    ${name}${detail ? ` (${detail})` : ""}  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    return true;
+  } catch (err) {
+    results.push({ name, ok: false });
+    console.log(`  FAIL  ${name}: ${String(err && err.message ? err.message : err).split("\n")[0]}`);
+    if (page) {
+      const shot = path.join(TMP, `failure-${results.length}.png`);
+      await page.screenshot({ path: shot }).catch(() => {});
+      const text = await page.locator("body").innerText().catch(() => "");
+      console.log(`        at ${page.url()}\n        screenshot: ${shot}\n        page text: ${text.replace(/\s+/g, " ").slice(0, 300)}`);
+      process.env.KEEP = "1";
+    }
+    return false;
+  }
+}
+
+function findNoteFile(dir, title) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith(".")) continue;
+      const found = findNoteFile(p, title);
+      if (found) return found;
+    } else if (entry.name.endsWith(".md") && fs.readFileSync(p, "utf8").includes(`title: ${title}`)) {
+      return p;
+    }
+  }
+  return null;
+}
+
+async function main() {
+  console.log(`SYNAPSE browser smoke test\n  python: ${PYTHON}\n  temporary folder: ${TMP}\n`);
+  if (!fs.existsSync(PYTHON)) throw new Error(`No Python at ${PYTHON}. Install SYNAPSE first or set SYNAPSE_PYTHON.`);
+
+  const init = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "init", "--vault", VAULT], { cwd: ROOT, encoding: "utf8" });
+  if (init.status !== 0) throw new Error(`synapse init failed:\n${init.stdout}\n${init.stderr}`);
+
+  const port = await freePort();
+  server = spawn(PYTHON, ["-m", "synapse_os", "--home", HOME, "start", "--no-browser", "--port", String(port)], {
+    cwd: ROOT,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  server.stdout.on("data", (d) => (output += d));
+  server.stderr.on("data", (d) => (output += d));
+  serverOutput = () => output;
+  const link = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`SYNAPSE did not print a sign-in link within 120 s:\n${output}`)), 120000);
+    const poll = setInterval(() => {
+      const m = output.match(/http:\/\/127\.0\.0\.1:\d+\/#pair=[\w-]+/);
+      if (m) {
+        clearInterval(poll);
+        clearTimeout(timer);
+        resolve(m[0]);
+      }
+    }, 200);
+    server.once("exit", (code) => {
+      clearInterval(poll);
+      clearTimeout(timer);
+      reject(new Error(`SYNAPSE exited with code ${code}:\n${output}`));
+    });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  // The link is printed just before the web server starts listening.
+  for (let waited = 0; ; waited += 250) {
+    try {
+      if ((await fetch(`${base}/api/health`)).ok) break;
+    } catch {
+      /* not listening yet */
+    }
+    if (server.exitCode !== null) throw new Error(`SYNAPSE exited with code ${server.exitCode}:\n${output}`);
+    if (waited > 60000) throw new Error(`SYNAPSE did not answer on ${base} within 60 s:\n${output}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  browser = await chromium.launch({ headless: !process.env.HEADED });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  page.on("console", (m) => {
+    // Headless Chromium draws WebGL in software and warns about it; that is not an app problem.
+    if (m.type() === "error" && !/GPU stall|WebGL|GL Driver/i.test(m.text())) problems.push(`console error: ${m.text().slice(0, 300)}`);
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 500) problems.push(`server error ${r.status()}: ${r.request().method()} ${r.url()}`);
+  });
+  const api = (p) => page.evaluate(async (url) => (await fetch(url)).json(), base + p);
+
+  const signedIn = await check("sign in with the start-up link", async () => {
+    await page.goto(link);
+    await page.locator(".stat .stat-value").first().waitFor({ timeout: 30000 });
+    if (page.url().includes("pair=")) throw new Error("the sign-in token is still in the address bar");
+  });
+  if (!signedIn) throw new Error("Not signed in, so the other checks were not run.");
+
+  await check("dashboard shows the real number of notes", async () => {
+    // The tile counts your notes; SYNAPSE's own pages (type "system", such as the Command Center) are left out.
+    const { knowledge } = await api("/api/status");
+    const expected = knowledge.notes - (knowledge.notes_by_type.system || 0);
+    const tile = page.locator(".stat", { has: page.locator(".stat-label", { hasText: /^Notes$/ }) });
+    const shown = (await tile.locator(".stat-value").innerText()).replace(/[^\d]/g, "");
+    if (shown !== String(expected)) throw new Error(`tile shows ${shown}, the server counts ${expected}`);
+    return `${shown} of ${knowledge.notes} files are your notes`;
+  });
+
+  await check("create a note", async () => {
+    await page.goto(base + "/notes");
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.locator("form.form");
+    await dialog.locator("label.field", { hasText: "Title" }).locator("input").fill(TITLE);
+    await dialog.locator("textarea").fill("A note made by the browser smoke test. It mentions dengue virus and vaccines.");
+    await page.getByRole("button", { name: "Create note" }).click();
+    await page.locator("h1", { hasText: TITLE }).waitFor({ timeout: 20000 });
+  });
+
+  await check("an edit made on disk appears in the open note", async () => {
+    const file = findNoteFile(VAULT, TITLE);
+    if (!file) throw new Error("the note's Markdown file was not found in the vault");
+    fs.appendFileSync(file, `\n${DISK_MARK}\n`);
+    await page.locator(".note-main .md", { hasText: DISK_MARK }).waitFor({ timeout: 20000 });
+    return path.relative(VAULT, file);
+  });
+
+  await check("search finds the note", async () => {
+    await page.goto(base + "/notes");
+    await page.getByLabel("Search notes").fill("smoke test concept");
+    await page.locator("main a", { hasText: TITLE }).first().waitFor({ timeout: 15000 });
+  });
+
+  await check("answer a question from your own notes, at no charge", async () => {
+    await page.goto(base + "/chat");
+    await page.getByLabel("Question options").click();
+    await page.locator('[aria-label="External research"] button', { hasText: /^Off$/ }).click();
+    await page.getByLabel("Your question", { exact: true }).fill(`What do I know about ${TITLE}?`);
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.waitForURL(/\/chat\/cnv_/, { timeout: 60000 });
+    await page.getByText(/no charge/i).first().waitFor({ timeout: 90000 });
+    const { conversations } = await api("/api/conversations?limit=5");
+    if (!conversations.length) throw new Error("the conversation was not saved");
+  });
+
+  await check("the graph draws and finds the note", async () => {
+    await page.goto(base + "/graph");
+    await page.locator(".graph-page canvas").first().waitFor({ timeout: 30000 });
+    await page.getByLabel("Find a note").fill(TITLE);
+    await page.keyboard.press("Enter");
+    await page.locator('[aria-label="Selected note"]', { hasText: TITLE }).waitFor({ timeout: 15000 });
+  });
+
+  await check("discoveries open", async () => {
+    await page.goto(base + "/discover");
+    await page.locator("h1").first().waitFor({ timeout: 15000 });
+  });
+
+  await check("the device list shows this computer", async () => {
+    await page.goto(base + "/settings");
+    await page.getByText("This computer").first().waitFor({ timeout: 15000 });
+  });
+
+  await check("no page errors, console errors or server errors", async () => {
+    if (problems.length) throw new Error(`${problems.length}: ${problems.slice(0, 3).join(" | ")}`);
+  });
+}
+
+async function cleanup() {
+  if (browser) await browser.close().catch(() => {});
+  if (server && server.exitCode === null) {
+    server.kill("SIGINT");
+    await new Promise((resolve) => {
+      const t = setTimeout(() => {
+        server.kill("SIGKILL");
+        resolve();
+      }, 8000);
+      server.once("exit", () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+  }
+  if (results.some((r) => !r.ok)) {
+    fs.writeFileSync(path.join(TMP, "server.log"), serverOutput());
+    process.env.KEEP = "1";
+  }
+  if (!process.env.KEEP) fs.rmSync(TMP, { recursive: true, force: true });
+  else console.log(`\nKept ${TMP} (server output in server.log when a check failed)`);
+}
+
+main()
+  .catch((err) => {
+    results.push({ name: "setup", ok: false });
+    console.error(`\n${err.message}`);
+  })
+  .finally(async () => {
+    await cleanup();
+    const failed = results.filter((r) => !r.ok).length;
+    console.log(`\n${results.length - failed} passed, ${failed} failed`);
+    process.exit(failed ? 1 : 0);
+  });

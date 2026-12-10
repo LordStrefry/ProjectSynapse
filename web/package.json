@@ -10,6 +10,7 @@
     "build": "tsc --noEmit -p . && vite build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
+    "smoke": "node scripts/smoke.cjs",
     "preview": "vite preview"
   },
   "dependencies": {

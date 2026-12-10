@@ -36,6 +36,11 @@ md.use({
  * ("- causes:: [[X]]") get a relation chip, inline fields ("[status:: verified]") become small badges.
  * Fenced code is left untouched.
  */
+// An inline field's value is escaped, except for wikilinks, which stay as written so they render as links.
+function fieldValue(v: string): string {
+  return v.split(/(\[\[[^\]\n]*\]\])/).map((part, i) => (i % 2 ? part : escapeHtml(part))).join("");
+}
+
 export function preprocess(text: string): string {
   let fence: string | null = null;
   return text
@@ -52,8 +57,8 @@ export function preprocess(text: string): string {
         .replace(/\s\^[A-Za-z0-9-]+\s*$/, "")
         .replace(/^(\s*[-*+]\s+)([A-Za-z][\w-]*)::\s+/, (_m, lead: string, rel: string) =>
           `${lead}<span class="md-rel">${escapeHtml(rel.replace(/_/g, " "))}</span> `)
-        .replace(/\[([A-Za-z][\w-]*)::\s*([^\]\n]+)\]/g, (_m, k: string, v: string) =>
-          `<span class="md-field" data-field="${escapeHtml(k)}">${escapeHtml(k.replace(/_/g, " "))}: ${escapeHtml(v.trim())}</span>`);
+        .replace(/\[([A-Za-z][\w-]*)::\s*((?:\[\[[^\]\n]*\]\]|[^[\]\n])+)\]/g, (_m, k: string, v: string) =>
+          `<span class="md-field" data-field="${escapeHtml(k)}">${escapeHtml(k.replace(/_/g, " "))}: ${fieldValue(v.trim())}</span>`);
     })
     .join("\n");
 }
@@ -79,6 +84,8 @@ export interface RenderOptions {
 }
 
 const CITE = /\[(N?\d{1,3}(?:\s*,\s*N?\d{1,3})*)\]/g;
+// A global regex carries lastIndex from one .test() call to the next, so testing uses a copy without the flag.
+const HAS_CITE = new RegExp(CITE.source);
 
 /** Markdown to sanitized HTML. Notes, sources and answers are untrusted: everything passes through DOMPurify. */
 export function renderMarkdown(text: string, opts: RenderOptions = {}): string {
@@ -130,7 +137,7 @@ function citations(root: DocumentFragment): void {
     acceptNode: (n) => ((n.parentElement?.closest("code, pre, a") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
   });
   const texts: Text[] = [];
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (CITE.test((n as Text).data)) texts.push(n as Text);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (HAS_CITE.test((n as Text).data)) texts.push(n as Text);
   for (const t of texts) {
     const frag = document.createDocumentFragment();
     let last = 0;
