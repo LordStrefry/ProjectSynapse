@@ -20,6 +20,9 @@ LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 JSON_LIMIT = 4 * 1024 * 1024
 UPLOAD_PATHS = ("/api/ingest/upload", "/api/voice/transcribe", "/api/backups/import")
+# Backup archives hold a whole vault; only admin devices may upload them (authentication runs before the body is read).
+ARCHIVE_UPLOAD_PATH = "/api/backups/import"
+ARCHIVE_UPLOAD_LIMIT = 50 * 1024 ** 3
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; "
@@ -121,7 +124,10 @@ class SecurityMiddleware:
                 return await self._reject(send, 403, "Cross-origin request refused.")
             if not headers.get("authorization", "").lower().startswith("bearer ") and headers.get("x-synapse") != "1":
                 return await self._reject(send, 403, "Missing X-SYNAPSE header (cross-site request protection).")
-        limit = self.upload_limit if path.startswith(UPLOAD_PATHS) else JSON_LIMIT
+        if path == ARCHIVE_UPLOAD_PATH:
+            limit = ARCHIVE_UPLOAD_LIMIT
+        else:
+            limit = self.upload_limit if path.startswith(UPLOAD_PATHS) else JSON_LIMIT
         length = headers.get("content-length")
         if length and length.isdigit() and int(length) > limit:
             return await self._reject(send, 413, f"Request too large (limit {limit // (1024 * 1024)} MB).")

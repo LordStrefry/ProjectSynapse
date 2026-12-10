@@ -121,10 +121,12 @@ def voice_status(app) -> dict:
 
 
 def backup_status(app) -> dict:
-    try:
-        return app.backups.status()
-    except AttributeError:
-        return {"enabled": app.config.backup.enabled}
+    """The part of the backup status every paired device may see (the full status is admin-only)."""
+    status = app.backups.status()
+    latest = status["latest"]
+    return {"enabled": status["enabled"], "snapshots": status["snapshots"], "next_due": status["next_due"],
+            "latest": {"id": latest["id"], "created": latest["created"], "reason": latest["reason"]} if latest else None,
+            "busy": status["busy"], "last_error": status["last_error"]}
 
 
 @router.get("/activity")

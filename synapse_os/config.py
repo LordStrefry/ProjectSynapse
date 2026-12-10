@@ -177,6 +177,7 @@ class BackupConfig(BaseModel):
     enabled: bool = True
     directory: str = ""  # default: <SYNAPSE_HOME>/backups
     interval_hours: float = 24.0
+    keep_recent_hours: float = 48.0  # every snapshot this recent is kept (e.g. safety copies taken before a restore)
     keep_daily: int = 7
     keep_weekly: int = 6
     keep_monthly: int = 12

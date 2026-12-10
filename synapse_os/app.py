@@ -7,6 +7,7 @@ the MCP server never starts a file watcher and tests only pay for what they use.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from functools import cached_property
@@ -105,6 +106,12 @@ class Synapse:
         return IngestService(self)
 
     @cached_property
+    def backups(self):
+        from .backup import BackupService
+
+        return BackupService(self)
+
+    @cached_property
     def jobs(self):
         from .jobs import JobManager
 
@@ -164,6 +171,19 @@ class Synapse:
 
         self._watcher = VaultWatcher(self.fs, self.indexer, poll_interval=self.config.vault.poll_interval_seconds)
         self._watcher.start()
+
+    @contextlib.contextmanager
+    def paused_watcher(self):
+        """Stop the vault watcher for a bulk operation (restore) and start it again afterwards."""
+        running = self._watcher is not None
+        if running:
+            self._watcher.stop()
+            self._watcher = None
+        try:
+            yield
+        finally:
+            if running:
+                self.start_watcher()
 
     def start_background_workers(self) -> None:
         from .workers import start_workers

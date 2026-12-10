@@ -13,8 +13,8 @@ a derived index over it:
 Corrections never erase: the old claim is kept as ``outdated`` and linked to its replacement, and the
 Reflection Log records what was believed, what changed, why, and what remains uncertain.
 Forgetting removes the note text and every derived record (index rows, vectors, conversation rows,
-review items); ``permanent=True`` also removes SYNAPSE's own version history and trash copies.
-Copies inside backups age out according to the backup retention policy.
+review items); ``permanent=True`` also removes SYNAPSE's own version history, trash copies and every copy
+inside backup snapshots. Without it, copies inside backups age out according to the backup retention policy.
 """
 
 from __future__ import annotations
@@ -368,9 +368,16 @@ class MemoryService:
         else:
             notes.append("The note can be restored from SYNAPSE's trash until it is purged "
                          f"(after {self.app.config.vault.trash_days} days), or use permanent deletion.")
-        if self.app.config.backup.enabled:
+        if permanent:
+            purge = self.app.backups.purge_note(row["id"], row["path"])
+            if purge.get("queued"):
+                notes.append("Backups are busy right now; the note will be removed from every backup snapshot "
+                             "before the next backup runs.")
+            elif purge.get("snapshots_changed"):
+                removed.append(f"copies in {purge['snapshots_changed']} backup snapshot(s)")
+        elif self.app.backups.list():
             notes.append("Copies inside existing backups remain until those backups rotate out of the retention "
-                         "window (or delete the backups yourself).")
+                         "window. Use permanent deletion to remove them from backups as well.")
         if inbound:
             titles = [r["title"] for r in self.db.query(
                 f"SELECT title FROM notes WHERE id IN ({','.join('?' * len(inbound))})", inbound)]

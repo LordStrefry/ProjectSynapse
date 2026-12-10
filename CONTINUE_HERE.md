@@ -4,11 +4,11 @@ Read this first when resuming development. Keep it current: it is the hand-off b
 
 ## Where things stand
 
-The backend is built and tested up to document ingestion. The other continuity documents named in the
+The backend is built and tested up to document ingestion, backups and export. The other continuity documents named in the
 project brief (README, ARCHITECTURE, IMPLEMENTATION_STATUS, DEVELOPMENT_LOG, SECURITY, DATA_MODEL, …) are
 **not written yet**; they belong to the final documentation phase. Until then this file is the status record.
 
-Implemented and covered by automated tests (`pytest`: 177 passed, 10 live-API tests skipped by default):
+Implemented and covered by automated tests (`pytest`: 199 passed, 10 live-API tests skipped by default):
 
 | Area | Package | Notes |
 |---|---|---|
@@ -20,6 +20,7 @@ Implemented and covered by automated tests (`pytest`: 177 passed, 10 live-API te
 | Memory: personal memory with approval, corrections with a reflective log, forgetting with cascades | `knowledge/memory.py` | |
 | Web server: pairing, scoped device tokens, CSRF and DNS-rebinding protection, SSE streaming | `server/` | |
 | Document ingestion | `ingest/` | see below |
+| Backups, restore, archives for a new computer, knowledge export | `backup.py`, `export.py` | see below |
 
 ### Document ingestion (`synapse_os/ingest/`)
 
@@ -38,9 +39,30 @@ Implemented and covered by automated tests (`pytest`: 177 passed, 10 live-API te
 - Reprocessing keeps the user's edits (section and frontmatter hashes in `managed_hashes`).
 - Interfaces: `synapse ingest …` (CLI), `POST /api/ingest/upload|url`, `GET /api/ingest`, reprocess endpoint.
 
+### Backups and export (`synapse_os/backup.py`, `synapse_os/export.py`)
+
+- Snapshots are incremental and content-addressed (`<data>/backups/objects`, one JSON manifest per snapshot):
+  vault files, note version history, ingested originals, the effective settings, and the database records
+  that cannot be rebuilt from the vault (conversations, research history, review queue, learning, logs).
+  Derived tables, device pairings, pairing codes and caches are never backed up.
+- Restore takes a safety snapshot first (so it can be undone), moves differing files to SYNAPSE's trash
+  instead of deleting them, keeps current device pairings and non-empty security logs, refuses settings that
+  would weaken protections (e.g. turning zero-cost mode off) and rebuilds every index from the vault.
+- Retention: everything from the last 48 hours, then daily/weekly/monthly (restic semantics), plus pinned
+  snapshots; `prune` removes unreferenced objects. Scheduled backups run when `backup.enabled` is on.
+- Permanent forgetting purges the note from every snapshot (queued if a backup is running).
+- Archives: one snapshot as a ZIP readable without SYNAPSE (files under their real names); import verifies
+  sizes and checksums. Archives are **not encrypted** — the CLI and API say so.
+- Export: Markdown, JSON, CSV and GraphML in one ZIP, filtered by privacy class; links to excluded notes and
+  their titles in derived fields are replaced with "(excluded note)".
+- Interfaces: `synapse backup status|list|create|verify|restore|archive|import|delete|prune`,
+  `synapse export`; admin-only API under `/api/backups`, `/api/export`, `/api/downloads/{name}`. Restoring and
+  deleting need a single-use confirmation token (409 → repeat with `confirm_token`).
+
 ## Next steps, in order
 
-1. Backups, export (Markdown/JSON/CSV/GraphML) and restore; voice status; offline-queue sync endpoint.
+1. Voice status object and the offline-queue sync endpoint (`offline_queue` table); optional passphrase
+   encryption for backup archives.
 2. Phase 4: graph service and API (clusters, neighbourhoods, paths, timeline, research subgraph), discovery
    dashboard (approve/dismiss/feedback), review-queue actions, duplicates, flashcards/quizzes, projects.
 3. Phase 7: MCP server for Claude Code, agent workflows, epidemiology calculators, voice (local Whisper/Piper).
@@ -49,7 +71,9 @@ Implemented and covered by automated tests (`pytest`: 177 passed, 10 live-API te
 
 Known limitations to document: URL ingestion checks every redirect but a DNS-rebinding race between the check
 and the connection remains possible; OCR is implemented but has not been tested against a real Tesseract
-install; restricted originals live in the SYNAPSE data folder, not the vault, so vault sync does not copy them.
+install; restricted originals live in the SYNAPSE data folder, not the vault, so vault sync does not copy them;
+backups are stored on the same computer (copy archives elsewhere for off-site safety) and archives are not
+encrypted; export redaction replaces links to excluded notes but cannot catch a title mentioned in plain prose.
 
 ## How to resume
 

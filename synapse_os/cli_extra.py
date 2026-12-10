@@ -102,6 +102,152 @@ def cmd_ingest(args) -> int:
         app.shutdown()
 
 
+def _size(n: int | None) -> str:
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def cmd_backup(args) -> int:
+    import sys
+
+    from .backup import BackupError
+
+    app = _app(args, refresh=args.action in ("create", "restore"))
+    progress = (lambda f, m="": print(f"  [{f * 100:3.0f}%] {m}", file=sys.stderr)) if not args.json else None
+    try:
+        action = args.action
+        if action in ("list", "status"):
+            data = app.backups.status() if action == "status" else app.backups.list()
+            if args.json:
+                print(json.dumps(data, indent=2, default=str))
+            elif action == "status":
+                latest = data["latest"]
+                print(f"Backups: {'on' if data['enabled'] else 'OFF'}, every {app.config.backup.interval_hours:g} h, "
+                      f"stored in {data['directory']} ({_size(data['stored_bytes'])})")
+                print(f"Snapshots: {data['snapshots']}; latest: {latest['id'] + ' (' + latest['reason'] + ')' if latest else 'none'}")
+                if data["next_due"]:
+                    print(f"Next scheduled backup: {data['next_due']}")
+                if data["inside_vault"]:
+                    print("Warning: the backup folder is inside the vault; it is excluded from backups.")
+                if data["last_error"]:
+                    print(f"Last error: {data['last_error']}")
+                print(data["note"])
+            else:
+                for snap in data:
+                    stats = snap.get("stats") or {}
+                    flag = " [keep]" if snap.get("keep") else ""
+                    print(f"{snap['id']}  {snap['reason']:<14} {stats.get('files', 0):>6} files "
+                          f"{_size(stats.get('bytes')):>9}  +{_size(stats.get('stored_bytes')):>9}{flag}"
+                          f"{'  ' + snap['label'] if snap.get('label') else ''}")
+                if not data:
+                    print("No backups yet. Create one with: synapse backup create")
+            return 0
+        if action == "create":
+            result = app.backups.create("manual", label=args.label, keep=args.keep, progress=progress)
+            stats = result["stats"]
+            print(f"Backup {result['id']}: {stats['files']} files ({_size(stats['bytes'])}) plus settings and "
+                  f"records. {stats['new_objects']} new or changed item(s) stored ({_size(stats['stored_bytes'])}) "
+                  f"in {stats['seconds']} s.")
+            if result["skipped"]:
+                print(f"Skipped (could not be read): {', '.join(result['skipped'][:10])}")
+            return 0
+        if not args.target:
+            print("Give a snapshot id (see: synapse backup list) or a file.", file=sys.stderr)
+            return 2
+        if action == "verify":
+            report = app.backups.verify(args.target, deep=args.deep)
+            print(json.dumps(report, indent=2) if args.json else
+                  ("OK: every file of the snapshot is present" + (" and intact." if args.deep else ".")) if report["ok"]
+                  else f"PROBLEM: {len(report['missing'])} missing, {len(report['damaged'])} damaged.")
+            return 0 if report["ok"] else 1
+        if action == "restore":
+            from .cli_server import _port_in_use
+
+            if _port_in_use(app.config.server.host, app.config.server.port) and not args.force:
+                print("The SYNAPSE server seems to be running. Stop it first (or restore from the web interface), "
+                      "so that nothing writes to the vault during the restore.", file=sys.stderr)
+                return 1
+            snap = next((s for s in app.backups.list() if s["id"] == args.target), None)
+            if snap is None:
+                print(f"No backup snapshot '{args.target}'.", file=sys.stderr)
+                return 1
+            if not args.yes:
+                print(f"Restore snapshot {snap['id']} from {snap['created']}? Your vault, settings and records will be "
+                      "made to match it. Current files that differ are moved to SYNAPSE's trash and a safety snapshot "
+                      "is taken first, so this can be undone.")
+                if input("Type RESTORE to continue: ").strip() != "RESTORE":
+                    print("Cancelled; nothing was changed.")
+                    return 1
+            result = app.backups.restore(args.target, actor="cli", progress=progress)
+            files = result["files"]
+            print(f"Restored {args.target}: {files['written']} file(s) written, {files['unchanged']} unchanged, "
+                  f"{files['replaced'] + files['moved_to_trash']} moved to SYNAPSE's trash.")
+            for setting in (result["config"].get("kept_current") or []):
+                print(f"Kept your current setting {setting['setting']}: {setting['reason']}")
+            for note in result["notes"]:
+                print(note)
+            return 0
+        if action == "archive":
+            dest = args.output or f"synapse-backup-{args.target}.zip"
+            info = app.backups.archive(args.target, dest, progress=progress)
+            print(f"Wrote {info['path']} ({_size(info['bytes'])}). {info['warning']}")
+            return 0
+        if action == "import":
+            info = app.backups.import_archive(args.target, progress=progress)
+            print(f"Imported snapshot {info['id']}" + (" (it was already here)" if info["already_present"] else "")
+                  + f". Restore it with: synapse backup restore {info['id']}")
+            return 0
+        if action == "delete":
+            info = app.backups.delete(args.target)
+            print(f"Deleted {info['deleted']}; freed {_size(info['bytes_freed'])}.")
+            return 0
+        if action == "prune":
+            info = app.backups.prune()
+            print(f"Removed {len(info['removed'])} snapshot(s); kept {info['kept']}; freed {_size(info['bytes_freed'])}.")
+            return 0
+        return 2
+    except LookupError as exc:
+        print(str(exc).strip("'\""), file=sys.stderr)
+        return 1
+    except BackupError as exc:
+        print(f"Backup error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        app.shutdown()
+
+
+def cmd_export(args) -> int:
+    import sys
+
+    from .export import FORMATS, export_knowledge
+
+    app = _app(args)
+    try:
+        result = export_knowledge(app, args.output, max_privacy=args.max_privacy,
+                                  formats=tuple(args.format or FORMATS),
+                                  progress=None if args.json else (lambda f, m="": print(f"  [{f * 100:3.0f}%] {m}",
+                                                                                         file=sys.stderr)))
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    finally:
+        app.shutdown()
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        c, x = result["counts"], result["excluded"]
+        print(f"Exported {c['notes']} notes, {c['relations']} relations, {c['sources']} sources and "
+              f"{c['conversations']} conversations to {result['path']} ({_size(result['bytes'])}).")
+        if x["notes"] or x["files"]:
+            print(f"Left out (privacy above {result['max_privacy']}): {x['notes']} note(s), {x['files']} file(s); "
+                  f"{x['links_replaced']} link(s) to them replaced.")
+    return 0
+
+
 def register(sub) -> None:
     p = sub.add_parser("ingest", help="add a document, data file, bibliography, chat export or web page")
     p.add_argument("target", nargs="?", help="file path, http(s) address, or an ingest id with --reprocess")
@@ -122,6 +268,29 @@ def register(sub) -> None:
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("backup", help="create, list, verify, restore, archive or import backups")
+    p.add_argument("action", choices=["status", "list", "create", "verify", "restore", "archive", "import", "delete",
+                                      "prune"])
+    p.add_argument("target", nargs="?", help="snapshot id (verify/restore/archive/delete) or archive file (import)")
+    p.add_argument("--label", help="a note to remember this backup by (create)")
+    p.add_argument("--keep", action="store_true", help="never prune this snapshot (create)")
+    p.add_argument("--deep", action="store_true", help="re-read and checksum every file (verify)")
+    p.add_argument("--output", help="where to write the archive (archive)")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation (restore)")
+    p.add_argument("--force", action="store_true", help="restore even if a server seems to be running")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("export", help="export knowledge as Markdown, JSON, CSV and GraphML (one ZIP file)")
+    p.add_argument("output", help="the ZIP file to write")
+    p.add_argument("--max-privacy", default="academic-confidential",
+                   choices=["public", "personal", "private", "academic-confidential", "restricted"],
+                   help="most private class to include (default: everything except Restricted)")
+    p.add_argument("--format", action="append", choices=["markdown", "json", "csv", "graphml"],
+                   help="limit to these formats (repeatable; default: all)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("search", help="hybrid search of the knowledge base (supports type:, domain:, tag: ...)")
     p.add_argument("query", nargs="+")

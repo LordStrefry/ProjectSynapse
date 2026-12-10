@@ -90,10 +90,15 @@ class AppPaths:
     def audio_dir(self) -> Path:
         return self.home / "audio"
 
+    @property
+    def exports_dir(self) -> Path:
+        """Exports and backup archives prepared for download (removed after a day)."""
+        return self.home / "exports"
+
     def ensure(self) -> "AppPaths":
         for path in (
             self.home, self.history_dir, self.trash_dir, self.backups_dir, self.cache_dir,
-            self.logs_dir, self.uploads_dir, self.originals_dir, self.audio_dir,
+            self.logs_dir, self.uploads_dir, self.originals_dir, self.audio_dir, self.exports_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
         return self
