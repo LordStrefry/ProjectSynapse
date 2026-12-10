@@ -263,6 +263,9 @@ def test_genesis_api(app, tmp_path):
     assert len(body["disciplines"]) == len(load_catalog().disciplines) and body["totals"]["concepts"] > 500
     assert body["states"]["synthesized"].startswith("Synthesized") and "mastery" in body["note"]
     one = client.get("/api/genesis/epidemiology", headers=reader).json()
+    foundations = next(u for u in one["unit_list"] if u["id"] == "epi.foundations")
+    assert foundations["requires_units"] == [{"id": "math.algebra", "title": app.genesis.catalog.units["math.algebra"].title,
+                                              "discipline": "mathematics"}], "prerequisites are named, across disciplines"
     assert one["unit_list"][0]["concepts"][0]["acquired"] is False and one["links"]
     assert client.get("/api/genesis/alchemy", headers=reader).status_code == 404
     assert len(client.get("/api/genesis/growth", params={"days": 5}, headers=reader).json()["days"]) == 5

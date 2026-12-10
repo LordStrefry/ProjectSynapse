@@ -15,6 +15,7 @@ import { Ingest } from "./views/Ingest";
 import { NewNote, NoteView, Notes } from "./views/Notes";
 import { Pairing } from "./views/Pairing";
 import { Research } from "./views/Research";
+import { Curricula, CurriculumView } from "./views/Curricula";
 import { Review } from "./views/Review";
 import { Settings } from "./views/Settings";
 import { pairCodeFromHash } from "./lib/pairing";
@@ -42,6 +43,7 @@ const NAV: { to: string; icon: IconName; label: string; short?: string }[] = [
   { to: "/notes", icon: "notes", label: "Notes" },
   { to: "/graph", icon: "graph", label: "Knowledge graph", short: "Graph" },
   { to: "/research", icon: "beaker", label: "Research queue", short: "Research" },
+  { to: "/curricula", icon: "book", label: "Curricula" },
   { to: "/review", icon: "check", label: "Review center", short: "Review" },
   { to: "/discover", icon: "discover", label: "Discoveries" },
   { to: "/ingest", icon: "upload", label: "Add documents" },
@@ -205,6 +207,8 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
       </Suspense>
     );
   else if (path === "/research") view = <Research offline={unreachable} />;
+  else if (path === "/curricula") view = <Curricula offline={unreachable} />;
+  else if ((p = match("/curricula/:id", path))) view = <CurriculumView id={p.id} offline={unreachable} key={p.id} />;
   else if (path === "/review") view = <Review offline={unreachable} />;
   else if (path === "/discover") view = <Discover offline={unreachable} />;
   else if (path === "/ingest") view = <Ingest offline={unreachable} />;
@@ -269,7 +273,7 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
             <span>{n.short ?? n.label}</span>
           </Link>
         ))}
-        <button className={"tab" + (["/research", "/review", "/discover", "/ingest", "/settings"].some(active) ? " active" : "")} onClick={() => setPalette(true)}>
+        <button className={"tab" + (["/research", "/curricula", "/review", "/discover", "/ingest", "/settings"].some(active) ? " active" : "")} onClick={() => setPalette(true)}>
           <Icon name="menu" size={20} />
           <span>More</span>
         </button>

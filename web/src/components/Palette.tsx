@@ -61,6 +61,7 @@ export function Palette({ open, onClose, onNewNote }: { open: boolean; onClose: 
       { key: "new", icon: "plus", label: text ? `New note: ${text}` : "New note", run: () => onNewNote(text || undefined) },
       { key: "graph", icon: "graph", label: "Knowledge graph", run: go("/graph") },
       { key: "queue", icon: "beaker", label: "Research queue", run: go("/research") },
+      { key: "curricula", icon: "book", label: "Curricula: coverage and learning plans", run: go("/curricula") },
       { key: "review", icon: "check", label: "Review center: things to check", run: go("/review") },
       { key: "discover", icon: "discover", label: "Discoveries", run: go("/discover") },
       { key: "upload", icon: "upload", label: "Add a document or web page", run: go("/ingest") },

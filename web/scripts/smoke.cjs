@@ -272,6 +272,25 @@ async function main() {
     if (task.kind !== "monitor" || task.recurrence !== "weekly") throw new Error(`not a weekly monitor: ${task.kind}`);
   });
 
+  await check("curricula show measured coverage and queue a unit", async () => {
+    const summary = await api("/api/genesis");
+    await page.goto(base + "/curricula");
+    const tile = page.locator(".stat", { hasText: "Curriculum concepts" }).locator(".stat-value");
+    await tile.waitFor({ timeout: 15000 });
+    const shown = Number((await tile.innerText()).replace(/[^0-9]/g, ""));
+    if (shown !== summary.totals.concepts) throw new Error(`shows ${shown} concepts, the API counts ${summary.totals.concepts}`);
+    const withNote = Number((await page.locator(".stat", { hasText: "With a note" }).locator(".stat-value").innerText()).replace(/[^0-9]/g, ""));
+    if (withNote !== summary.totals.acquired) throw new Error(`shows ${withNote} with a note, the API counts ${summary.totals.acquired}`);
+    await page.getByRole("link", { name: "Epidemiology and public health" }).click();
+    const unit = page.locator(".unit-card").filter({ has: page.locator(".unit-title", { hasText: /^Foundations of epidemiology$/ }) });
+    await unit.waitFor({ timeout: 15000 });
+    await unit.getByRole("button", { name: "Learn this unit" }).click();
+    await page.getByText(/Queued for tonight|Already in the research queue/).first().waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=50");
+    if (!tasks.some((t) => t.kind === "learn" && /Foundations of epidemiology/i.test(t.request)))
+      throw new Error("no learning task for the unit");
+  });
+
   await check("the review center shows a flag and records the decision", async () => {
     await page.goto(base + "/review");
     const card = page.locator(".review-card", { hasText: "Smoke test flag" });

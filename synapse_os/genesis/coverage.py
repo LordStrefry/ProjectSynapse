@@ -154,7 +154,9 @@ class Coverage:
         for c in concepts:
             _add(totals, c)
         covered = sum(1 for c in concepts if c["acquired"] and c["synthesized"])
-        return {**unit.as_dict(), "concepts": concepts, "totals": totals,
+        requires = [{"id": r, "title": self.catalog.units[r].title, "discipline": self.catalog.units[r].discipline}
+                    for r in unit.requires if r in self.catalog.units]
+        return {**unit.as_dict(), "concepts": concepts, "totals": totals, "requires_units": requires,
                 "covered": bool(concepts) and covered / len(concepts) >= COVERED_SHARE}
 
     def unit_covered(self, unit: Unit) -> bool:
