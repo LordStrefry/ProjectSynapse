@@ -82,6 +82,9 @@ class AskOptions:
     prefetched: object | None = None
     note_type: str = "conversation"
     note_title: str | None = None
+    # Used by CORTEX: called after retrieval and research, before the answer is written, with the sources and notes
+    # found. It may return an evidence appraisal (computed by SYNAPSE) that is shown to the model with the sources.
+    before_synthesis: Callable[[dict], str | None] | None = None
 
 
 @dataclass
@@ -123,7 +126,8 @@ class _Run:
         self.entries: list[dict] = []
         self.note_items: list[dict] = []
         self.knowledge: dict = {"conversation_note": None, "sources": [], "concepts": [], "claims_added": 0,
-                                "relations": [], "mentions": [], "review_items": 0, "extraction": None, "dropped": []}
+                                "claims": [], "relations": [], "mentions": [], "review_items": 0, "extraction": None,
+                                "dropped": []}
         self.follow_ups: list[dict] = []
         self.memory_suggestions: list[dict] = []
         self.withheld_private = 0
@@ -507,13 +511,23 @@ class _Run:
         status_report = self._status_report() if self.agent.key == "sentinel" else None
         self.briefing = self._agent_briefing()
         calculators = self._calculators()
+        appraisal = None
+        if self.o.before_synthesis is not None:
+            try:
+                appraisal = self.o.before_synthesis({
+                    "entries": self.entries, "notes": self.note_items, "research": self.research_result,
+                    "do_research": self.do_research, "research_reason": self.research_reason, "private": self.private,
+                    "mode": self.mode.key, "agent": self.agent.key})
+            except Exception:  # noqa: BLE001 - an appraisal problem must not stop the answer
+                log.exception("evidence appraisal failed")
         system = prompts.system_prompt(self.agent, self.mode, self.level, has_sources=bool(self.entries),
                                        has_notes=bool(self.note_items))
         user = prompts.user_prompt(self.q, notes=notes_text, sources=sources_text,
                                    history=prompts.history_block(self.history),
                                    status_report=status_report, missing=missing,
                                    briefing=(self.agent.name, self.briefing) if self.briefing else None,
-                                   calculators=prompts.calculators_block(calculators) if calculators else None)
+                                   calculators=prompts.calculators_block(calculators) if calculators else None,
+                                   appraisal=appraisal)
         passages = [{"text": it["text"], "ref": f"[N{it['n']}]"} for it in self.note_items]
         passages += [{"text": f"{e['title']}. {e.get('abstract') or ''}", "ref": f"[{e['n']}]"} for e in self.entries]
         if status_report:
@@ -703,6 +717,11 @@ class _Run:
             for note_id, claims in grouped.items():
                 rep = integ.add_claims(note_id, claims, sources_by_n=by_n, by=by, origin_link=conv_link)
                 self.knowledge["claims_added"] += len(rep["added"])
+                for entry in rep["added"]:
+                    self.knowledge["claims"].append({"note_id": note_id, "block_id": entry["block_id"],
+                                                     "text": entry["text"], "verdict": entry["verdict"],
+                                                     "status": entry["status"], "sources": entry["sources"],
+                                                     "certainty": entry.get("certainty")})
                 self.knowledge["review_items"] += len(rep["review"])
                 if not rep["added"]:
                     continue

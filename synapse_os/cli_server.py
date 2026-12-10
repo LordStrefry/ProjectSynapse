@@ -210,12 +210,16 @@ def cmd_ask(args) -> int:
         if kind == "step" and data["status"] in ("done", "skipped", "failed"):
             mark = {"done": "+", "skipped": "-", "failed": "!"}[data["status"]]
             print(f"  [{mark}] {data['label']}: {data.get('detail', '')}", file=sys.stderr)
+        elif kind == "cortex-step" and data["status"] != "running" and data["key"] not in ("foundations", "literature",
+                                                                                           "synthesis"):
+            mark = {"done": "+", "skipped": "-", "failed": "!", "warning": "?"}.get(data["status"], "+")
+            print(f"  [{mark}] {data['agent_name']}: {data['label']}: {data.get('detail', '')}", file=sys.stderr)
         elif kind == "warning":
             print(f"  [warning] {data['text']}", file=sys.stderr)
 
-    result = app.assistant.ask(question, on_event=on_event, agent=args.agent, mode=args.mode, private=args.private,
-                               research=False if args.no_research else (True if args.research else None),
-                               remember=not args.no_save, conversation_id=args.conversation)
+    result = app.cortex.ask(question, on_event=on_event, agent=args.agent, mode=args.mode, private=args.private,
+                            research=False if args.no_research else (True if args.research else None),
+                            remember=not args.no_save, conversation_id=args.conversation, reasoning=args.reasoning)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     else:
@@ -230,6 +234,11 @@ def cmd_ask(args) -> int:
             print(f"-- saved to {result['knowledge']['conversation_note']['path']}")
         for f in result["follow_ups"][:5]:
             print(f"   next: {f['title']}")
+        cx = result.get("cortex") or {}
+        if cx.get("findings"):
+            print(f"-- CORTEX appraisal ({cx['depth']}; automated, not an expert review):")
+            for f in cx["findings"][:8]:
+                print(f"   {f['severity']}: {f['title']}. {f['detail']}")
     app.shutdown()
     return 0
 
@@ -305,5 +314,7 @@ def register(sub) -> None:
     p.add_argument("--no-research", action="store_true")
     p.add_argument("--no-save", action="store_true", help="do not write anything to the vault")
     p.add_argument("--conversation", help="continue a conversation by id")
+    p.add_argument("--reasoning", choices=["auto", "quick", "standard", "deep"],
+                   help="how much of the CORTEX investigation to run (default: the cortex.reasoning setting)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_ask)

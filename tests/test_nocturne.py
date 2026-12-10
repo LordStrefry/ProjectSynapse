@@ -293,7 +293,9 @@ def test_a_running_task_stops_at_the_next_stage_when_paused(app, noc, research, 
     noc.action(task["id"], "resume")
     noc.run_pending()
     assert state(noc, task["id"]) in ("completed", "flagged")
-    assert len(research.calls) - calls <= 6, "resuming did not redo the research"
+    # Later stages make their own requests (the search for contradicting evidence, open-access full text), but
+    # none of the first stage's requests is made again.
+    assert not set(research.calls[:calls]) & set(research.calls[calls:]), "resuming did not redo the research"
 
 
 def test_follow_up_research_needs_approval_and_respects_the_limits(app, noc):

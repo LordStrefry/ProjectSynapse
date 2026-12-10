@@ -178,6 +178,20 @@ class ConversationService:
             self.db.execute("UPDATE conversations SET updated = ? WHERE id = ?", (now, cid))
         return mid
 
+    def update_message_meta(self, mid: str, extra: dict) -> bool:
+        """Merge ``extra`` into a message's metadata (CORTEX adds its appraisal after the answer is saved)."""
+        with self._lock:
+            for conv in self._private.values():
+                for msg in conv.messages:
+                    if msg["id"] == mid:
+                        msg["meta"] = {**(msg.get("meta") or {}), **extra}
+                        return True
+        row = self.db.one("SELECT meta FROM messages WHERE id = ?", (mid,))
+        if row is None:
+            return False
+        self.db.execute("UPDATE messages SET meta = ? WHERE id = ?", (dumps({**(loads(row["meta"], {}) or {}), **extra}), mid))
+        return True
+
     def update(self, cid: str, **fields) -> None:
         allowed = {"title", "summary", "note_path", "note_id", "agent", "mode", "archived", "project_id"}
         values = {k: v for k, v in fields.items() if k in allowed}

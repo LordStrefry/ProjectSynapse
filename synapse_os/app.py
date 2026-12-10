@@ -88,6 +88,12 @@ class Synapse:
         return ClaimService(self)
 
     @cached_property
+    def cortex(self):
+        from .cortex.workflow import CortexService
+
+        return CortexService(self)
+
+    @cached_property
     def memory(self):
         from .knowledge.memory import MemoryService
 

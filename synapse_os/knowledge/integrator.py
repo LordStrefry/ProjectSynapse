@@ -291,6 +291,7 @@ class KnowledgeIntegrator:
                 verdict = check["aggregate"]["verdict"] if check else None
                 entry = {"block_id": block_id, "text": spec.text, "sources": src_ids, "verdict": verdict,
                          "status": status if created else None, "confidence": spec.confidence,
+                         "certainty": extra.get("certainty"),
                          "records": [r.as_dict() for r in check["records"]] if check else []}
                 (report["added"] if created else report["existing"]).append(entry)
                 changed |= created

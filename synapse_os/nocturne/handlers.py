@@ -14,6 +14,7 @@ from typing import Any
 
 from ..research.engine import MODES
 from ..util import iso, normalize_name, truncate, utcnow
+from ..cortex.workflow import Investigation
 from . import planner
 from .runner import Deferred, LimitReached, TaskContext
 
@@ -50,7 +51,7 @@ def note_title(ctx: TaskContext) -> str:
 
 
 def answer_question(ctx: TaskContext, question: str, *, mode: str, agent: str = "scholar",
-                    research: bool = True, queries: list[str] | None = None) -> dict:
+                    research: bool = True, queries: list[str] | None = None, reasoning: str | None = None) -> dict:
     """Research a question and answer it through the normal pipeline, writing the findings into the vault."""
     app = ctx.app
     task = ctx.task
@@ -70,10 +71,18 @@ def answer_question(ctx: TaskContext, question: str, *, mode: str, agent: str = 
         if kind == "step" and data.get("status") == "running" and data.get("key") in STEP_STATES:
             ctx.set_state(STEP_STATES[data["key"]], data.get("label") or "")
 
-    res = app.assistant.ask(question, conversation_id=conv_id, agent=agent, mode=mode, research=research,
-                            level=_level_key(task["level"]), project=task["project"], remember=True,
-                            prefetched=prefetched, note_type="research", note_title=note_title(ctx),
-                            on_event=on_event)
+    options = {"conversation_id": conv_id, "agent": agent, "mode": mode, "research": research,
+               "level": _level_key(task["level"]), "project": task["project"], "remember": True,
+               "note_type": "research", "note_title": note_title(ctx)}
+    investigation = None
+    if reasoning:
+        # CORTEX: the question is framed and its evidence appraised before the answer is written; the checks
+        # after it run as separate checkpointed stages (see QuestionHandler).
+        investigation = Investigation.start(app, question, reasoning=reasoning, options=options, on_event=on_event,
+                                            task_id=ctx.id)
+        res = investigation.answer(prefetched=prefetched)
+    else:
+        res = app.assistant.ask(question, prefetched=prefetched, on_event=on_event, **options)
     knowledge = res.get("knowledge") or {}
     note = knowledge.get("conversation_note") or {}
     if note.get("id"):
@@ -103,6 +112,7 @@ def answer_question(ctx: TaskContext, question: str, *, mode: str, agent: str = 
         "segment_stats": res.get("segment_stats") or {},
         "touched": touched,
         "warnings": res.get("warnings") or [],
+        "cortex": investigation.state if investigation is not None else None,
     }
 
 
@@ -188,20 +198,58 @@ class Handler:
         return "done"
 
 
+def critique_answer(ctx: TaskContext, answer: dict) -> dict:
+    """CORTEX after the answer: contradicting evidence (CRITIC), the checks of the answer (CRITIC), the numbers
+    (FORGE) and the proposed relationships (CARTOGRAPHER). Important findings are flagged for review."""
+    if not answer.get("cortex"):
+        return {}
+    inv = Investigation.restore(ctx.app, answer["cortex"])
+    inv.run(["contradictions", "critique", "numbers", "relations"])
+    for f in inv.state.get("findings") or []:
+        if f["severity"] == "important":
+            kind = "contradiction" if "contradict" in f["key"] else \
+                "retracted-source" if f["key"] == "retracted" else "methodological-weakness"
+            ctx.flag(kind, f["title"], f["detail"], data={"finding": f["key"]}, severity="important",
+                     key=f"task:{ctx.id}:cortex:{f['key']}")
+    contra = (inv.state.get("contradictions") or {}).get("contradicting") or []
+    for c in contra:
+        ctx.checkpoint["flags"].append({"kind": "contradiction", "title": truncate(c["claim"], 160),
+                                        "severity": "important", "note_id": c.get("note_id")})
+    return inv.state
+
+
+def write_appraisal(ctx: TaskContext, state: dict) -> dict:
+    """CORTEX: the final summary and the appraisal section of the research note (ARCHIVIST)."""
+    if not state:
+        return {}
+    inv = Investigation.restore(ctx.app, state)
+    inv.record_prerequisites(task_id=ctx.id)
+    inv.run(["final", "update"])
+    final = inv.state.get("final") or {}
+    return {"summary": final.get("summary") or [], "findings": len(inv.state.get("findings") or []),
+            "depth": inv.state.get("depth")}
+
+
 class QuestionHandler(Handler):
-    """Answer one question with research, check the new claims, record what is still unknown."""
+    """Answer one question through the CORTEX investigation: research, appraise, check, record what is unknown."""
 
     def run(self, ctx: TaskContext) -> str:
         task = ctx.task
         mode = task["mode"] or "standard"
+        reasoning = ctx.app.config.cortex.reasoning
         answer = ctx.stage("answer", "retrieving", "Searching your notes and the literature",
                            lambda: answer_question(ctx, task["request"], mode=mode, agent=task["agent"] or "scholar",
-                                                   queries=ctx.checkpoint.get("queries")))
-        ctx.progress(0.6)
+                                                   queries=ctx.checkpoint.get("queries"),
+                                                   reasoning="deep" if reasoning == "auto" else reasoning))
+        ctx.progress(0.5)
+        critique = ctx.stage("critique", "analyzing", "Challenging the answer and checking its numbers",
+                             lambda: critique_answer(ctx, answer))
+        ctx.progress(0.65)
         ctx.stage("verify", "verifying", "Checking the new claims against their sources",
                   lambda: verify_notes(ctx, answer["touched"]))
         ctx.progress(0.8)
         gaps = ctx.stage("gaps", "analyzing", "Recording what is still unknown", lambda: record_gaps(ctx, answer))
+        ctx.stage("appraisal", "analyzing", "Writing the appraisal", lambda: write_appraisal(ctx, critique))
         ctx.stage("follow-up", "planning", "Deciding what to look into next", lambda: follow_up(ctx, gaps))
         ctx.progress(1.0)
         return "done"

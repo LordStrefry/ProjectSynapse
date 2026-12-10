@@ -113,7 +113,7 @@ def calculators_block(calculators) -> str:
 
 def user_prompt(question: str, *, notes: str, sources: str, history: str, status_report: str | None = None,
                 missing: list[str] | None = None, briefing: tuple[str, str] | None = None,
-                calculators: str | None = None) -> str:
+                calculators: str | None = None, appraisal: str | None = None) -> str:
     sections = []
     if history:
         sections.append(f"CONVERSATION SO FAR (most recent last):\n{history}")
@@ -128,6 +128,9 @@ def user_prompt(question: str, *, notes: str, sources: str, history: str, status
                         f"you cannot run them yourself):\n{calculators}")
     sections.append("THE USER'S NOTES:\n" + (notes or "(nothing relevant found in the knowledge base)"))
     sections.append("RETRIEVED SOURCES:\n" + (sources or "(no external sources were consulted)"))
+    if appraisal:
+        sections.append("EVIDENCE APPRAISAL (computed by SYNAPSE from the source records above; a guide to how much "
+                        "weight each source can bear, not an expert review):\n" + appraisal)
     if missing:
         sections.append("LIMITATIONS OF THIS RETRIEVAL:\n" + "\n".join(f"- {m}" for m in missing))
     sections.append(f"QUESTION:\n{question}")

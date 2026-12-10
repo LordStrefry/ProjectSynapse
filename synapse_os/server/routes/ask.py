@@ -34,6 +34,8 @@ class AskBody(BaseModel):
     remember: bool = True
     allow_external_ai: bool | None = None
     sensitive_ok: bool = False
+    # How much of the CORTEX investigation the question gets: auto, quick, standard or deep (None: the setting).
+    reasoning: str | None = None
     stream: bool = True
 
 
@@ -46,6 +48,8 @@ def _validate(body: AskBody, app) -> dict:
         raise HTTPException(400, f"Unknown explanation level '{body.level}'")
     if body.provider is not None and body.provider not in app.ai.providers:
         raise HTTPException(400, f"Unknown intelligence provider '{body.provider}'")
+    if body.reasoning is not None and body.reasoning not in ("auto", "quick", "standard", "deep"):
+        raise HTTPException(400, f"Unknown reasoning depth '{body.reasoning}' (auto, quick, standard or deep)")
     return body.model_dump(exclude={"question", "stream"})
 
 
@@ -63,7 +67,7 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
     if not body.stream:
         def answer():
             with app.nocturne.interactive():
-                return app.assistant.ask(body.question, **options)
+                return app.cortex.ask(body.question, **options)
 
         try:
             return await asyncio.to_thread(answer)
@@ -76,7 +80,7 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
     def run():
         try:
             with app.nocturne.interactive():  # background research gives way until this is answered
-                app.assistant.ask(body.question, on_event=lambda kind, data: events.put((kind, data)), **options)
+                app.cortex.ask(body.question, on_event=lambda kind, data: events.put((kind, data)), **options)
         except LookupError:
             events.put(("error", {"error": "That conversation no longer exists (private conversations end after 12 "
                                            "hours or when SYNAPSE restarts).", "type": "not_found"}))
