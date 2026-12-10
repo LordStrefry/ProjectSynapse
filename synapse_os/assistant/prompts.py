@@ -15,7 +15,7 @@ from ..util import truncate
 LEVELS = {
     "beginner": "a curious beginner: no jargon without a plain-language definition, short sentences, concrete examples",
     "undergraduate": "an undergraduate student: define technical terms once, explain mechanisms step by step",
-    "graduate": "a graduate student in public health and the life sciences: precise terminology, mechanisms, "
+    "graduate": "a graduate student: precise terminology, mechanisms, "
                 "study designs and effect measures, without over-explaining basics",
     "professional": "a working professional: concise, practical, decision-relevant, with key caveats",
     "specialist": "a research specialist: dense, technical, explicit about methods, uncertainty and open debates",
