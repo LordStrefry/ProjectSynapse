@@ -156,7 +156,7 @@ class PoliteClient:
     # ------------------------------------------------------------------ requests
     def get(self, url: str, *, params: dict | None = None, headers: dict | None = None, purpose: str = "research",
             summary: str = "", ttl_hours: float | None = None, check_robots: bool = False,
-            interval: float | None = None, retries: int = 2, secret_params: tuple[str, ...] = ()) -> Response:
+            interval: float | None = None, retries: int = 1, secret_params: tuple[str, ...] = ()) -> Response:
         full = url + ("?" + urlencode(params, doseq=True) if params else "")
         logged_url = full
         if secret_params and params:
@@ -198,7 +198,7 @@ class PoliteClient:
                 attempt += 1
                 retry_after = result.headers.get("retry-after", "")
                 wait = float(retry_after) if retry_after.replace(".", "", 1).isdigit() else 2.0 * attempt
-                time.sleep(min(wait, 20.0))
+                time.sleep(min(wait, 4.0))  # keep interactive research responsive; the source is skipped if still busy
                 continue
             if result.status == 403 and "agent proxy" in result.text.lower():
                 raise NetworkUnavailable(f"{host} is blocked by this network's proxy")

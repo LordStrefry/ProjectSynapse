@@ -22,9 +22,11 @@ TYPE_MAP = [
     (r"observational study|^observational$", "cohort"),
     (r"case reports?|^casereport$", "case-report"),
     (r"^review$|scoping review|^review-article$", "narrative-review"),
-    (r"editorial|comment|letter|^news$|opinion", "expert-opinion"),
     (r"^preprint$|posted-content", "preprint"),
 ]
+# Weak types: MEDLINE indexes some journals' short research reports as "Letter", so an abstract that
+# describes a study design takes precedence over these labels.
+WEAK_TYPES = re.compile(r"editorial|comment|letter|^news$|opinion", re.I)
 
 KEYWORD_RULES = [
     ("meta-analysis", r"\bmeta-?analys[ie]s\b|\bpooled analysis\b"),
@@ -65,14 +67,18 @@ def classify_design(record: SourceRecord) -> tuple[str, str]:
                     break
                 return design, f"publication type '{t}'"
     text = f"{record.title}. {record.abstract or ''}".lower()
+    weak = next((t for t in types if WEAK_TYPES.search(t)), None)
     for design, pattern in KEYWORD_RULES:
         if re.search(pattern, text, re.S):
             if design == "animal" and re.search(r"\b(?:patients?|participants?|children|adults|humans?)\b", text):
                 continue  # human study that mentions animals in passing
-            return design, "keywords in title/abstract"
+            basis = "keywords in title/abstract"
+            return design, basis + (f" (indexed as '{weak}')" if weak else "")
+    if weak and len(record.abstract or "") < 600:
+        return "expert-opinion", f"publication type '{weak}'"
     if record.kind == "preprint":
         return "preprint", "preprint server"
-    return "unknown", "no publication type or design keywords"
+    return "unknown", "no publication type or design keywords" + (f" (indexed as '{weak}')" if weak else "")
 
 
 def assess(record: SourceRecord) -> SourceRecord:

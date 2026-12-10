@@ -271,7 +271,7 @@ class ResearchEngine:
             title_cov = len(q & title) / len(q)
             abs_cov = len(q & abs_set) / len(q)
             score = 0.55 * title_cov + 0.35 * abs_cov
-            score += 0.012 * max(evidence_rank(rec), 0)
+            score += 0.025 * max(evidence_rank(rec), 0)
             if rec.abstract:
                 score += 0.04
             if rec.cited_by:
