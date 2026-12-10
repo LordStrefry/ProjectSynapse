@@ -18,7 +18,13 @@ Newest first within each section. Items move to DEVELOPMENT_LOG.md when they are
 - **OCR is untested** with a real Tesseract install.
 - **Real journal PDFs** have barely been tried. Extraction of effect estimates and confidence intervals is
   pattern based and will miss or garble some layouts.
-- **Europe PMC, Semantic Scholar and Wikipedia** were tested against recorded responses only.
+- **Semantic Scholar and Wikipedia** were tested against recorded responses only. Europe PMC was reached live
+  in Phase II.
+- **The CORTEX investigation has not run with a real model.** Its stages were tested with a simulated model and
+  with no model.
+- **Schedule sensors on Windows:** the battery, idle-time and full-screen readings are untested on Windows; the
+  tests use simulated readings.
+- **Journal monitoring** was run live once (2026-12-10); every other test uses recorded responses.
 
 ## Behaviour to improve
 
@@ -33,10 +39,31 @@ Newest first within each section. Items move to DEVELOPMENT_LOG.md when they are
 - **The offline banner on the phone is tall.**
 - **Graph modes in the interface:** only the overall view, find and focus. Paths, timeline, research, project,
   discovery modes and 3D exist in the API or are planned (see ROADMAP.md).
-- **Screens not built yet:** review queue, duplicates and merge, trash, memory management, learning,
-  projects, calculators, restore. These work from the command line and the API.
+- **Screens not built yet:** duplicates and merge, trash, memory management, learning, projects, calculators,
+  restore. These work from the command line and the API.
 - **The graph chunk is about 450 kB** and loads when the graph is first opened. The service worker precaches it
   for offline use.
+
+## Phase II limits
+
+- **Europe PMC is slow and sometimes fails.** Queries took 5 to 54 seconds in the live check, with occasional 500
+  and 503 errors. A journal monitor then searches that journal in Crossref instead; if no index answers, the task
+  waits and says why.
+- **Crossref records often have no abstract.** Items from Crossref-indexed journals (Physical Review Letters, and
+  any fallback) are judged on the title alone, and the report marks them "record only, no abstract".
+- **A monitor adds at most 12 new items per run.** The rest are listed under "Found but not added" and are not
+  marked as seen, so a later run can add them while they are inside its 14-day lookback.
+- **The journal list is fixed at 24.** Adding a journal means adding it to `research/journals.py` with ISSNs
+  checked against Crossref. One monitor can watch at most 12 journals.
+- **Topic matching needs every word of the topic.** Synonyms and abbreviations are missed: "AMR" does not match
+  "antimicrobial resistance".
+- **Without a model, claim checks compare words and numbers.** A source that makes the same point in other words
+  can come out as "not addressed". The certainty and consensus labels are automated approximations, not a GRADE
+  review, and say so.
+- **Curricula are outlines, not textbooks.** Coverage counts curriculum concepts that have a note in your vault;
+  it does not measure understanding. A note counts only if its title or one of its aliases matches the concept's
+  name or one of the curriculum's aliases for it.
+- **EPUB books with DRM are refused,** and so are encrypted ZIP archives.
 
 ## Security and privacy limits (also in SECURITY.md)
 

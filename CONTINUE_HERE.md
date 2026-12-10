@@ -2,63 +2,51 @@
 
 Read this first when resuming development. Keep it current: it is the hand-off between sessions.
 
-## Where things stand (2026-12-10)
+## Where things stand (2026-12-10, Phase II in progress on branch `develop`)
 
-**Working prototype, version 0.1.** The backend is complete through phase 7. The web app covers the core
-workflow. Windows install and start scripts exist. All continuity documents are written:
+`main` and the tag `v0.1.0` hold the first prototype. Phase II work is on `develop`, one commit per feature.
+[PHASE2_CHECKLIST.md](PHASE2_CHECKLIST.md) is the ledger: every item, its acceptance test and its tested status.
 
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md): the honest acceptance-criteria table. Start there.
-- [KNOWN_ISSUES.md](KNOWN_ISSUES.md): limitations and untested areas.
-- [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [SECURITY.md](SECURITY.md),
-  [TESTING.md](TESTING.md), [ROADMAP.md](ROADMAP.md), [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md),
-  [DEPENDENCIES.md](DEPENDENCIES.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
-- [CLAUDE.md](CLAUDE.md): commands and rules for working on the code.
+Done in Phase II so far:
 
-Test status:
+| Release | Built | How it is tested |
+|---|---|---|
+| V0.2 | CORTEX claim verification (quotes, locations, abstract or full text, five verdicts), GRADE-inspired certainty labelled as automated, consensus categories, the candidate layer; the 13-stage investigation workflow; NOCTURNE, the persistent research queue (three queues, checkpoints, retries, schedules, limits); knowledge gaps; the review center; web screens for the queue and the review center | pytest, a simulated model, browser smoke checks |
+| V0.3 | GENESIS: 10 curricula, 121 units in 5 levels, measured coverage, curriculum-planned learning, a Curricula screen; bulk ingestion of ZIP archives, folders and EPUB books (quick pass now, analysis queued); journal monitoring for 24 journals through Europe PMC and Crossref | pytest, browser smoke checks, one live run against Europe PMC and Crossref |
 
-- pytest: **326 passed, 39 skipped**. The skips are live-API and R-execution tests.
-- Vitest: **34 passed**.
-- Browser smoke test: **11/11**.
+Test status: pytest **462 passed, 39 skipped** (the skips are live-API and R tests); Vitest **40 passed**; browser
+smoke test **16/16**; ruff and the type check clean.
 
-**The big unknowns** are things that cannot be tried in the build environment:
-
-- Windows;
-- a real iPhone over Tailscale;
-- a real language model (Ollama or Claude);
-- real voice, OCR and journal PDFs.
+**Still unknown, because the build environment cannot try them:** Windows; a real iPhone over Tailscale; a real
+language model (Ollama or Claude); real voice, OCR and journal PDFs. See the hardware section of the checklist.
 
 ## Next steps, in order
 
-1. **Run it on the user's Windows PC.** Run `Install SYNAPSE.cmd` and then `Start SYNAPSE.cmd`, and fix what
-   breaks. Then run `cd web; $env:SYNAPSE_PYTHON="..\.venv\Scripts\python.exe"; npm run smoke` (needs Node and
-   Playwright) to repeat the browser checks on Windows.
-2. **A real model.** Install Ollama, pick a model with `synapse doctor`, and evaluate answers, relation
-   extraction, classification and agents on real questions. Tune `assistant/prompts.py`.
-3. **iPhone over Tailscale.** Run `synapse remote`, pair, Add to Home Screen, then check offline use and the
-   queue.
-4. **Claude on the user's plan.** Connect Claude Desktop with `synapse mcp --config`, and try the Claude Code
-   provider.
-5. **Interface for existing backend features,** in order of value:
-   1. review queue, duplicates and merge, trash;
-   2. memory and a correction button;
-   3. more graph modes;
-   4. projects;
-   5. learning;
-   6. calculators;
-   7. restore.
-6. Passphrase encryption for backup archives.
+1. **V0.4 NEXUS:** worker registration with a code, capability reports, task leases and heartbeats, resource
+   rules (CPU, memory, GPU, temperature, a full-screen game pauses background work), and an archive center
+   (export a discipline or a project; import a vault with a preview that never overwrites).
+2. **V0.5 OBSERVATORY:** a fullscreen tablet mode driven only by real server events; daily briefings built from
+   recorded activity; widget data and phone research requests.
+3. **Session deliverables:** bring ARCHITECTURE, IMPLEMENTATION_STATUS, SECURITY, TESTING, ROADMAP, KNOWN_ISSUES,
+   DEPENDENCIES and DEVELOPMENT_LOG up to date for Phase II; write CHANGELOG.md and VALIDATION_CHECKLIST.md.
+4. **On the user's hardware** (no session here can do these): run `Install SYNAPSE.cmd` and `Start SYNAPSE.cmd`
+   on Windows; install Ollama and pick a model with `synapse doctor`; pair the iPhone over Tailscale; connect
+   Claude through `synapse mcp --config` or Claude Code.
 
 ## The app at a glance
 
 | Screen | What works | Backend-only for now |
 |---|---|---|
 | Command center | Real counts, growth chart, discoveries, domains, providers, system status, a dashboard you can rearrange | |
-| Ask | Streaming steps, sources with evidence labels, notes used (N1…), follow-ups, agent picker, research on/off/auto, private mode, push-to-talk | |
-| Notes | Search, filters, read, edit with conflict handling, relations, forget | Correction workflow, merge |
+| Ask | Streaming steps, sources with evidence labels, notes used (N1…), follow-ups, agent picker, research on/off/auto, reasoning depth, the CORTEX appraisal, private mode, push-to-talk | |
+| Notes | Search, filters, read, edit with conflict handling, relations, claim verification, forget | Correction workflow, merge |
 | Graph | Overall view, find, focus panel, discipline filter | Paths, timeline, research, project and discovery modes |
+| Research queue | Submit (with journals to watch), progress, pause, resume, cancel, retry, run now, sub-tasks, gaps | |
+| Curricula | Coverage by discipline and level, units, concepts and their notes, "Learn this unit or level" | |
+| Review center | Flags by severity and kind, accept, reject, dismiss, snooze, approve research | |
 | Discoveries | Approve (runs research), dismiss, feedback | |
-| Add documents | Upload files or a web address, privacy choice | Re-processing |
-| Settings | Device, pairing with QR, devices, offline queue, backups and export, outbound activity, motion, shortcuts | Restore, memory, review queue, learning, projects, calculators |
+| Add documents | Files, folders, ZIP archives, web addresses; batches with a later in-depth pass | Re-processing |
+| Settings | Device, pairing with QR, devices, offline queue, backups and export, outbound activity, motion, shortcuts | Restore, memory, learning, projects, calculators |
 
 ## Backend map
 
@@ -76,6 +64,10 @@ Test status:
 | Voice, offline queue | `voice.py`, `offline.py` | `/api/voice/*`, `/api/offline/*` |
 | MCP server | `mcp_server.py` | `synapse mcp --config` |
 | Epidemiology calculators | `analysis/` | `synapse calc`, `/api/analysis/*`, MCP `calculate` |
+| CORTEX: claim verification, certainty, consensus, the investigation workflow | `cortex/` | `/api/cortex/*`, `synapse ask --reasoning`, `synapse task add --kind verify` |
+| NOCTURNE: research queue, scheduler, gaps, reports, journal monitoring | `nocturne/`, `research/journals.py` | `synapse task`, `synapse research run`, `/api/tasks`, `/api/journals`, `/api/gaps` |
+| GENESIS: curricula and coverage | `genesis/` (curricula in `genesis/curricula/*.yaml`) | `synapse genesis`, `/api/genesis/*` |
+| Bulk ingestion: archives, folders, EPUB, batches | `ingest/bulk.py` | `synapse ingest <folder or .zip>`, `/api/ingest/batches` |
 
 ## How to resume
 
