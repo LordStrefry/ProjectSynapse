@@ -116,6 +116,13 @@ async function main() {
   ].join("\n"), HOME], { cwd: ROOT, encoding: "utf8" });
   if (seed.status !== 0) throw new Error(`could not add the review item:\n${seed.stdout}\n${seed.stderr}`);
 
+  const graphFixtures = path.join(VAULT, "01 - Knowledge");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas Target.md"),
+    "---\ntype: concept\n---\n# Atlas Target\n## Relationships\n" +
+    "- caused_by:: [[Atlas Origin]] [status:: proposed] [by:: ai] [evidence:: Bench annotation] [sources:: Atlas source]\n");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas Origin.md"), "---\ntype: concept\n---\n# Atlas Origin\n");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas source.md"), "---\ntype: source\n---\n# Atlas source\n");
+
   const port = await freePort();
   server = spawn(PYTHON, ["-m", "synapse_os", "--home", HOME, "start", "--no-browser", "--port", String(port)], {
     cwd: ROOT,
@@ -233,6 +240,38 @@ async function main() {
     await page.getByLabel("Find a note").fill(TITLE);
     await page.keyboard.press("Enter");
     await page.locator('[aria-label="Selected note"]', { hasText: TITLE }).waitFor({ timeout: 15000 });
+  });
+
+  await check("inspect a graph relationship and follow its evidence note", async () => {
+    await page.getByLabel("Find a note").fill("Atlas Target");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: /Inspect relationship with Atlas Origin/ }).click();
+    const panel = page.getByRole("complementary", { name: "Relationship details" });
+    await panel.getByText("Bench annotation", { exact: true }).waitFor();
+    await panel.getByText("Proposed", { exact: true }).waitFor();
+    await panel.getByText("AI", { exact: true }).waitFor();
+    const endpoints = await panel.locator(".relationship-endpoints a").allTextContents();
+    if (endpoints.join(",") !== "Atlas Origin,Atlas Target") throw new Error("the relationship direction was reversed");
+    await panel.getByRole("link", { name: "Atlas source", exact: true }).click();
+    await page.getByRole("heading", { name: "Atlas source", exact: true }).waitFor();
+
+    // A two-node focus view with a saved horizontal layout puts the edge at the canvas midpoint.
+    const { nodes } = await api("/api/graph/subgraph");
+    const origin = nodes.find((node) => node.title === "Atlas Origin");
+    const target = nodes.find((node) => node.title === "Atlas Target");
+    const response = await page.request.put(base + "/api/graph/positions", {
+      headers: { "X-SYNAPSE": "1" },
+      data: { positions: [{ id: origin.id, x: -100, y: 0 }, { id: target.id, x: 100, y: 0 }] },
+    });
+    if (!response.ok()) throw new Error("could not set the graph fixture positions");
+    await page.goto(`${base}/graph?focus=${target.id}`);
+    const canvas = page.locator(".graph-canvas");
+    await canvas.locator("canvas").first().waitFor();
+    await page.getByRole("complementary", { name: "Selected note" }).getByRole("heading", { name: "Atlas Target" }).waitFor();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    const bounds = await canvas.boundingBox();
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await panel.getByText("Bench annotation", { exact: true }).waitFor({ timeout: 5000 });
   });
 
   await check("queue research, pause it, resume it and cancel it", async () => {

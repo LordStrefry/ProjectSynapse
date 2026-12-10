@@ -54,6 +54,14 @@ def neighborhood(note_id: str, app=Depends(core), dev: Device = Depends(require(
     return _node(app.graph.neighborhood, note_id, depth=depth, limit=limit, include_links=include_links)
 
 
+@router.get("/graph/edge/{edge_id}")
+def relationship(edge_id: int, app=Depends(core), dev: Device = Depends(require("read"))):
+    try:
+        return app.graph.relationship(edge_id)
+    except KeyError as exc:
+        raise HTTPException(404, "This relationship is no longer in the knowledge graph.") from exc
+
+
 @router.get("/graph/paths")
 def paths(app=Depends(core), dev: Device = Depends(require("read")), source: str = Query(max_length=40),
           target: str = Query(max_length=40), k: int = Query(default=3, ge=1, le=5),

@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { Empty, ErrorBox, Spinner, Status, Toggle, TypeBadge, toast } from "../components/ui";
 import { errorText, get, put, qs } from "../lib/api";
 import { useServerEvents } from "../lib/events";
-import { fmtNum, fmtWhen } from "../lib/format";
+import { fmtNum, fmtWhen, humanize } from "../lib/format";
 import { useApi } from "../lib/hooks";
 import { Link, navigate, useLocation } from "../lib/router";
 import { domainLabel, groupLabel, useLabels } from "../lib/labels";
@@ -57,6 +57,7 @@ export function Graph({ offline }: { offline: boolean }) {
   const [proposed, setProposed] = useState(true);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(focus);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [layoutState, setLayoutState] = useState<{ done: number; total: number } | null>(null);
@@ -66,7 +67,9 @@ export function Graph({ offline }: { offline: boolean }) {
   const sigmaRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graphology | null>(null);
   const hiddenRef = useRef<Set<string>>(new Set());
-  const highlight = useRef<{ focus: string | null; neighbors: Set<string>; path: typeof path }>({ focus: null, neighbors: new Set(), path: null });
+  const highlight = useRef<{ focus: string | null; neighbors: Set<string>; path: typeof path; edge: string | null }>({
+    focus: null, neighbors: new Set(), path: null, edge: null,
+  });
 
   const url = offline ? null : focus
     ? `/api/graph/node/${encodeURIComponent(focus)}${qs({ depth: 2, limit: 400 })}`
@@ -127,6 +130,7 @@ export function Graph({ offline }: { offline: boolean }) {
         itemSizesReference: "screen",
         enableCameraRotation: false,
         renderEdgeLabels: false,
+        enableEdgeEvents: true,
         // Small graphs label every node; large ones label only the bigger nodes, spread over a grid.
         labelRenderedSizeThreshold: g.order <= 150 ? 0 : 8,
         labelDensity: g.order > 150 ? 0.6 : container.current.clientWidth < 600 ? 0.5 : 1,
@@ -162,6 +166,8 @@ export function Graph({ offline }: { offline: boolean }) {
         if (h.path) {
           if (!h.path.edges.has(key)) Object.assign(out, { color: DIM_EDGE });
           else Object.assign(out, { size: (d.size ?? 1) + 1.5, zIndex: 2 });
+        } else if (key === h.edge) {
+          Object.assign(out, { size: (d.size ?? 1) + 1.5, zIndex: 2 });
         } else if (h.focus && s !== h.focus && t !== h.focus) Object.assign(out, { color: DIM_EDGE });
         return out;
       },
@@ -169,8 +175,9 @@ export function Graph({ offline }: { offline: boolean }) {
     sigmaRef.current = sigma;
     sigma.on("enterNode", ({ node }: any) => setHover(node));
     sigma.on("leaveNode", () => setHover(null));
-    sigma.on("clickNode", ({ node }: any) => setSelected(node));
-    sigma.on("clickStage", () => setSelected(null));
+    sigma.on("clickNode", ({ node }: any) => { setSelected(node); setSelectedEdge(null); });
+    sigma.on("clickEdge", ({ edge }: any) => setSelectedEdge(edge));
+    sigma.on("clickStage", () => { setSelected(null); setSelectedEdge(null); });
 
     let worker: Worker | null = null;
     if (needLayout && g.order > 1) {
@@ -218,9 +225,10 @@ export function Graph({ offline }: { offline: boolean }) {
       focus: f && g?.hasNode(f) ? f : null,
       neighbors: f && g?.hasNode(f) ? new Set(g.neighbors(f)) : new Set(),
       path,
+      edge: selectedEdge,
     };
     sigmaRef.current?.refresh({ skipIndexation: true });
-  }, [hover, selected, path]);
+  }, [hover, selected, selectedEdge, path]);
 
   // Move the camera to the selected node.
   useEffect(() => {
@@ -230,13 +238,19 @@ export function Graph({ offline }: { offline: boolean }) {
     if (d) sigma.getCamera().animate({ x: d.x, y: d.y, ratio: Math.min(sigma.getCamera().ratio, 0.6) }, { duration: 500 });
   }, [selected, layoutState === null]);
 
+  useEffect(() => {
+    setSelectedEdge(null);
+  }, [focus, pathMode]);
+
   const find = (e: React.FormEvent) => {
     e.preventDefault();
     const t = search.trim().toLowerCase();
     if (!t) return;
     const hit = nodes.find((n) => n.title.toLowerCase() === t) ?? nodes.find((n) => n.title.toLowerCase().includes(t));
-    if (hit) setSelected(hit.id);
-    else toast(`No note matching “${search}” in this view.`, "info");
+    if (hit) {
+      setSelected(hit.id);
+      setSelectedEdge(null);
+    } else toast(`No note matching “${search}” in this view.`, "info");
   };
 
   const saveLayout = async () => {
@@ -328,13 +342,73 @@ export function Graph({ offline }: { offline: boolean }) {
         </div>
 
         {pathMode && <PathPanel nodes={nodes} graph={graphRef} onPath={setPath} onClose={() => { setPathMode(false); setPath(null); }} />}
-        {!pathMode && selected && <NodePanel id={selected} onClose={() => setSelected(null)} />}
+        {!pathMode && selectedEdge ? (
+          <RelationshipPanel edgeId={selectedEdge} key={selectedEdge} onClose={() => setSelectedEdge(null)} />
+        ) : !pathMode && selected ? (
+          <NodePanel id={selected} onClose={() => setSelected(null)} onRelationship={setSelectedEdge} />
+        ) : null}
       </div>
     </div>
   );
 }
 
-function NodePanel({ id, onClose }: { id: string; onClose: () => void }) {
+interface NoteLabel {
+  id: string;
+  title: string;
+}
+
+interface RelationshipDetail extends GEdge {
+  source_note: NoteLabel;
+  target_note: NoteLabel;
+  declaring_note: NoteLabel;
+  by: string | null;
+  evidence: string | null;
+  sources: { reference: string; note: NoteLabel | null }[];
+}
+
+function RelationshipPanel({ edgeId, onClose }: { edgeId: string; onClose: () => void }) {
+  const data = useApi<RelationshipDetail>(`/api/graph/edge/${encodeURIComponent(edgeId)}`);
+  const edge = data.data;
+  const noteLink = (note: NoteLabel) => <Link to={`/notes/${encodeURIComponent(note.id)}`}>{note.title}</Link>;
+  return (
+    <aside className="graph-panel relationship-panel" aria-label="Relationship details"
+      onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <button autoFocus className="btn btn-icon btn-ghost panel-close" onClick={onClose} aria-label="Close relationship details">
+        <Icon name="x" />
+      </button>
+      <h2>Relationship</h2>
+      {data.error ? <ErrorBox error={data.error} /> : !edge ? <Spinner /> : (
+        <>
+          <div className="relationship-endpoints">
+            {noteLink(edge.source_note)}
+            <span className="relationship-label">{edge.label} <span aria-hidden="true">{edge.directed ? "→" : "↔"}</span></span>
+            {noteLink(edge.target_note)}
+          </div>
+          <dl className="relationship-facts">
+            <dt>Status</dt><dd>{edge.status ? humanize(edge.status) : "No status recorded"}</dd>
+            <dt>Recorded by</dt><dd>{edge.by?.toLowerCase() === "ai" ? "AI" : edge.by ? humanize(edge.by) : "Unknown"}</dd>
+            <dt>Recorded in</dt><dd>{noteLink(edge.declaring_note)}</dd>
+          </dl>
+          <h3>Attached evidence</h3>
+          {edge.evidence && <p className="relationship-evidence">{edge.evidence}</p>}
+          {edge.sources.length ? (
+            <ul className="relationship-sources">
+              {edge.sources.map(({ reference, note }) => (
+                <li key={reference}>{note ? noteLink(note) : <span>{reference} <span className="muted">(unresolved)</span></span>}</li>
+              ))}
+            </ul>
+          ) : !edge.evidence && <p className="muted">No evidence attached to this relationship.</p>}
+        </>
+      )}
+    </aside>
+  );
+}
+
+function NodePanel({ id, onClose, onRelationship }: {
+  id: string;
+  onClose: () => void;
+  onRelationship: (id: string) => void;
+}) {
   const d = useApi<any>(`/api/graph/node/${encodeURIComponent(id)}${qs({ depth: 1, limit: 60 })}`);
   const center = d.data?.nodes?.find((n: any) => n.id === id);
   const byId = new Map<string, any>((d.data?.nodes ?? []).map((n: any) => [n.id, n]));
@@ -368,7 +442,10 @@ function NodePanel({ id, onClose }: { id: string; onClose: () => void }) {
                   return (
                     <li key={e.id}>
                       {!out && other && <Link to={`/notes/${encodeURIComponent(other.id)}`}>{other.title}</Link>}
-                      <span className="rel-label">{e.label}</span>
+                      <button type="button" className="btn btn-sm rel-label" onClick={() => onRelationship(String(e.id))}
+                        aria-label={`Inspect relationship with ${other?.title ?? "linked note"}: ${e.label}`}>
+                        {e.label}
+                      </button>
                       {out && other && <Link to={`/notes/${encodeURIComponent(other.id)}`}>{other.title}</Link>}
                       {!out && <span className="muted">this</span>}
                       {e.status === "proposed" && <span className="badge">unreviewed</span>}

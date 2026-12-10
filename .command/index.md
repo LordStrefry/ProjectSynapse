@@ -23,3 +23,4 @@
 - [COMMAND upstream update and boardroom adoption](notes/session/command-upstream-update.md)
 - [External agent skill review](notes/research/agent-skill-review.md)
 - [Local textbook import and passage citations](notes/session/textbook-citations.md)
+- [Knowledge Atlas relationship inspector](notes/session/knowledge-atlas.md)
