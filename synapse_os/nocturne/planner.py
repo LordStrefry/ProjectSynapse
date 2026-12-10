@@ -180,6 +180,9 @@ def plan(app, request: str, *, kind: str | None = None, level: str | None = None
     if curriculum:
         result.subquestions, result.method = curriculum[:limit], "curriculum"
         return result
+    if curriculum == []:  # a curriculum covers the topic, and the vault already covers its units at this level
+        result.notes.append("your notes already cover the curriculum units for this topic at this level, so the "
+                            "questions go beyond them")
     if use_model:
         questions = _model_questions(app, kind, topic, result.level, privacy=privacy, limit=limit)
         if questions:

@@ -152,7 +152,103 @@ def cmd_research(args) -> int:
         app.shutdown()
 
 
+def _bar(part: int, whole: int, width: int = 20) -> str:
+    filled = round(width * part / whole) if whole else 0
+    return "█" * filled + "·" * (width - filled)
+
+
+def cmd_genesis(args) -> int:
+    from .genesis import LEVEL_LABELS, plan_units
+    from .nocturne.store import TaskError
+
+    app = _app(args, refresh=args.action in ("coverage", "show", "plan"))
+    try:
+        gen = app.genesis
+        cat = gen.catalog
+        if args.action == "check":
+            problems = cat.problems()
+            for p in problems:
+                print("problem:", p)
+            print(f"{len(cat.disciplines)} curricula, {len(cat.units)} units, {len(cat.links)} cross-links: "
+                  + ("no problems." if not problems else f"{len(problems)} problem(s)."))
+            return 1 if problems else 0
+        if args.action == "coverage":
+            summary = gen.coverage().summary()
+            if args.json:
+                print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+                return 0
+            print("Curriculum coverage (counts notes in your vault; it does not measure understanding)\n")
+            print(f"{'curriculum':<40} {'acquired':>17} {'synthesized':>11} {'verified':>8} {'connected':>9}")
+            for d in summary["disciplines"]:
+                t = d["totals"]
+                print(f"{d['title'][:40]:<40} {_bar(t['acquired'], t['concepts'], 8)} {t['acquired']:>3}/{t['concepts']:<4}"
+                      f" {t['synthesized']:>11} {t['verified']:>8} {t['connected']:>9}")
+            t, lk = summary["totals"], summary["links"]
+            print(f"\nAll curricula: {t['acquired']} of {t['concepts']} concepts acquired, {t['synthesized']} "
+                  f"synthesized, {t['verified']} with verified claims, {t['connected']} connected, {t['review']} "
+                  f"awaiting review. Cross-links: {lk['linked']} of {lk['total']} present in the vault.")
+            return 0
+        if args.action == "show":
+            did = (args.target or [None])[0]
+            if did not in cat.disciplines:
+                print("Curricula: " + ", ".join(cat.disciplines), file=sys.stderr)
+                return 2
+            d = gen.coverage().discipline(did)
+            if args.json:
+                print(json.dumps(d, indent=2, ensure_ascii=False, default=str))
+                return 0
+            print(f"{d['title']}: {d['summary']}\n")
+            for u in d["unit_list"]:
+                t = u["totals"]
+                mark = "✓" if u["covered"] else " "
+                print(f"{mark} [{LEVEL_LABELS[u['level']]}] {u['title']} ({u['id']}): {t['acquired']}/{t['concepts']} "
+                      f"acquired, {t['synthesized']} synthesized")
+                if args.verbose:
+                    for c in u["concepts"]:
+                        flags = "".join(ch if c[s] else "·" for ch, s in (("A", "acquired"), ("I", "indexed"),
+                                        ("S", "synthesized"), ("V", "verified"), ("C", "connected"), ("R", "review")))
+                        print(f"      {flags} {c['name']}")
+            if d["references"]:
+                print("\nSuggested open resources (titles as published; not checked by SYNAPSE):")
+                for r in d["references"]:
+                    print(f"  - {r['title']}, {r.get('publisher', '')}")
+            return 0
+        if args.action == "plan":
+            topic = " ".join(args.target)
+            planned = plan_units(app, topic, args.level)
+            if planned is None:
+                print(f"No curriculum covers {topic!r}.")
+                return 1
+            label, units, skipped = planned
+            print(f"{label}: {len(units)} unit(s) to study" + (f", {len(skipped)} already covered" if skipped else ""))
+            for u in units:
+                print(f"  [{LEVEL_LABELS[u.level]}] {u.title} ({u.id})")
+            return 0
+        if args.action == "learn":
+            target = (args.target or [None])[0]
+            unit = target if target in cat.units else None
+            out = gen.learn(discipline=None if unit else target, unit=unit, level=args.level, when=args.when)
+            print(("Already queued: " if out["duplicate"] else "Queued: ") + _line(out["task"]).strip())
+            return 0
+        return 2
+    except (LookupError, ValueError, TaskError) as exc:
+        print(str(exc).strip("'\""), file=sys.stderr)
+        return 1
+    finally:
+        app.shutdown()
+
+
 def register(sub) -> None:
+    p = sub.add_parser("genesis", help="curricula: coverage of each discipline, study plans, learning tasks")
+    p.add_argument("action", choices=["coverage", "show", "plan", "learn", "check"])
+    p.add_argument("target", nargs="*", help="a curriculum id (show, learn), a unit id (learn) or a topic (plan)")
+    p.add_argument("--level", choices=["introductory", "undergraduate", "advanced-undergraduate", "graduate",
+                                       "research"])
+    p.add_argument("--when", default="tonight", help="when a learning task runs: now, tonight (default) or a time")
+    p.add_argument("--verbose", "-v", action="store_true", help="show every concept's status")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_genesis)
+
     p = sub.add_parser("task", help="the research queue: add, list, show, pause, resume, cancel, approve tasks")
     p.add_argument("action", choices=["add", "list", "show", "pause", "resume", "cancel", "approve", "retry",
                                       "run-now", "status"])

@@ -88,6 +88,12 @@ class Synapse:
         return ClaimService(self)
 
     @cached_property
+    def genesis(self):
+        from .genesis import Genesis
+
+        return Genesis(self)
+
+    @cached_property
     def cortex(self):
         from .cortex.workflow import CortexService
 

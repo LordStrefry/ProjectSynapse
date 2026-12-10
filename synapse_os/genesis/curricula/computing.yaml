@@ -1,0 +1,105 @@
+id: computing
+title: Computer science and artificial intelligence
+aliases: [computing, computer science and artificial intelligence, informatics]
+domains: [computer-science, artificial-intelligence, software-engineering, cybersecurity]
+summary: >
+  Computation and intelligent systems: programming, algorithms and data structures, systems, theory, software
+  engineering, security and distributed systems; machine learning, deep learning, reasoning and language models.
+references:
+  - {title: "Structure and Interpretation of Computer Programs", publisher: "Abelson and Sussman (MIT Press; free edition online)"}
+  - {title: "Open Data Structures", publisher: "Pat Morin (open textbook)"}
+  - {title: "Dive into Deep Learning", publisher: "Zhang, Lipton, Li and Smola (free edition online)"}
+  - {title: "Artificial Intelligence: Foundations of Computational Agents", publisher: "Poole and Mackworth (free edition online)"}
+units:
+  - id: cs.programming
+    title: Programming
+    level: introductory
+    area: Programming
+    concepts: [Algorithm, Programming language, "Variable (computer science)|Variable", Control flow, "Function (computer programming)|Function (programming)", Data type, "Recursion (computer science)|Recursion"]
+    requires: [math.algebra]
+  - id: ai.foundations
+    title: What artificial intelligence is
+    level: introductory
+    area: Artificial intelligence
+    concepts: [Artificial intelligence, Machine learning, Supervised learning, Unsupervised learning, "Training, validation, and test data sets|Training data", Evaluation of binary classifiers|Model evaluation]
+    requires: [cs.programming, math.statistics]
+  - id: cs.algorithms
+    title: Algorithms and data structures
+    level: undergraduate
+    area: Algorithms
+    topics: [data structures]
+    concepts: [Array (data structure)|Array, Linked list, Hash table, Tree (abstract data type)|Tree (data structure), Graph (abstract data type), Sorting algorithm, Big O notation, Binary search]
+    equations: ["T(n) = 2·T(n/2) + O(n) gives O(n·log n)"]
+    requires: [cs.programming]
+  - id: cs.systems
+    title: Computer systems
+    level: undergraduate
+    area: Computer systems
+    concepts: [Computer architecture, Operating system, Process (computing), Memory management, File system, Computer network, Database]
+    requires: [cs.programming]
+  - id: ai.machine-learning
+    title: Machine learning
+    level: undergraduate
+    area: Machine learning
+    concepts: [Decision tree learning|Decision tree, Overfitting, Cross-validation (statistics)|Cross-validation, Gradient descent, Bias–variance tradeoff, Regularization (mathematics)|Regularization]
+    equations: ["θ ← θ - η·∇L(θ)"]
+    requires: [ai.foundations, math.linear-algebra, math.calculus, math.probability]
+  - id: cs.theory
+    title: Theory of computation
+    level: advanced-undergraduate
+    area: Theory of computation
+    concepts: [Finite-state machine|Finite automaton, Regular language, Turing machine, Computability, Computational complexity theory, NP-completeness]
+    requires: [cs.algorithms]
+  - id: cs.software
+    title: Software engineering
+    level: advanced-undergraduate
+    area: Software engineering
+    concepts: [Software design, Version control, Software testing, Modular programming|Modularity, Software design pattern, Code review]
+    requires: [cs.programming]
+  - id: cs.security
+    title: Security
+    level: advanced-undergraduate
+    area: Cybersecurity
+    concepts: [Cryptography, Public-key cryptography, Cryptographic hash function, Authentication, Access control, Threat model, Vulnerability (computing)|Vulnerability]
+    requires: [cs.systems, math.algebra]
+  - id: ai.deep-learning
+    title: Deep learning
+    level: advanced-undergraduate
+    area: Deep learning
+    concepts: [Neural network (machine learning)|Artificial neural network, Backpropagation, Convolutional neural network, Recurrent neural network, Transformer (deep learning architecture)|Transformer, Attention (machine learning)|Attention mechanism, Word embedding|Embedding]
+    requires: [ai.machine-learning]
+  - id: cs.distributed
+    title: Distributed systems
+    level: graduate
+    area: Distributed systems
+    concepts: [Distributed computing, Consensus (computer science)|Consensus, Fault tolerance, Replication (computing)|Replication, CAP theorem, Message queue]
+    requires: [cs.systems, cs.theory]
+  - id: ai.reasoning
+    title: Knowledge representation and reasoning
+    level: graduate
+    area: Knowledge representation
+    concepts: [Knowledge graph, Ontology (information science)|Ontology, Inference engine|Logical inference, Graphical model|Probabilistic graphical model, Bayesian network, Causal model]
+    requires: [ai.machine-learning, math.bayesian]
+  - id: ai.language-models
+    title: Language models
+    level: graduate
+    area: Language models
+    concepts: [Large language model, Fine-tuning (deep learning)|Fine-tuning, Retrieval-augmented generation, Hallucination (artificial intelligence)|AI hallucination, Reinforcement learning from human feedback]
+    requires: [ai.deep-learning]
+  - id: ai.reinforcement
+    title: Reinforcement learning
+    level: graduate
+    area: Reinforcement learning
+    concepts: [Reinforcement learning, Markov decision process, Q-learning, Policy gradient method|Policy gradient, Exploration–exploitation dilemma]
+    requires: [ai.machine-learning, math.probability]
+  - id: computing.research
+    title: Research frontiers in computing and AI
+    level: research
+    area: Research
+    concepts: [AI alignment, Mechanistic interpretability, Formal verification]
+    open:
+      - P versus NP problem
+      - How to make AI systems reliably act as their users and designers intend (alignment)
+      - Why heavily over-parameterised neural networks generalise
+      - When quantum computers will give a practical advantage for useful problems
+    requires: [ai.language-models, ai.reinforcement, cs.theory, cs.distributed]

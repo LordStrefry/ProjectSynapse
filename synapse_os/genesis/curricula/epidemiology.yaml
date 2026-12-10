@@ -1,0 +1,111 @@
+id: epidemiology
+title: Epidemiology and public health
+aliases: [epidemiology, public health]
+domains: [epidemiology, infectious-diseases, public-health-policy, vaccines, global-health, environmental-health, biostatistics]
+summary: >
+  How disease is distributed in populations and why: measures of frequency and association, study design, bias and
+  confounding, surveillance and outbreaks, transmission, vaccinology, modelling, causal inference, chronic,
+  environmental and global health.
+references:
+  - {title: "Principles of Epidemiology in Public Health Practice, 3rd edition", publisher: "US Centers for Disease Control and Prevention"}
+  - {title: "Causal Inference: What If", publisher: "Hernan and Robins (free edition online)"}
+  - {title: "Microbiology", publisher: OpenStax}
+units:
+  - id: epi.foundations
+    title: Foundations of epidemiology
+    level: introductory
+    area: Epidemiology
+    concepts: [Epidemiology, Incidence (epidemiology)|Incidence, Prevalence, Mortality rate, Case fatality rate, Population at risk, Epidemic curve]
+    equations: ["prevalence ≈ incidence × average duration (steady state)", "case fatality rate = deaths / cases"]
+    requires: [math.algebra]
+  - id: epi.measures
+    title: Measures of association and impact
+    level: undergraduate
+    area: Epidemiology
+    concepts: [Relative risk|Risk ratio, Odds ratio, Rate ratio, Risk difference, Attributable fraction, Number needed to treat, Age adjustment|Standardization]
+    equations: ["RR = [a/(a+b)] / [c/(c+d)]", "OR = (a·d) / (b·c)", "NNT = 1 / absolute risk reduction"]
+    requires: [epi.foundations, math.probability]
+  - id: epi.designs
+    title: Study designs
+    level: undergraduate
+    area: Study design
+    concepts: [Randomized controlled trial, Cohort study, Case–control study, Cross-sectional study, Ecological study, Systematic review, Meta-analysis, Hierarchy of evidence]
+    requires: [epi.measures]
+  - id: epi.surveillance
+    title: Public health surveillance and screening tests
+    level: undergraduate
+    area: Surveillance
+    concepts: [Public health surveillance, Notifiable disease, Sensitivity and specificity, Positive and negative predictive values|Positive predictive value, Syndromic surveillance, Sentinel surveillance]
+    equations: ["sensitivity = TP / (TP + FN)", "PPV = TP / (TP + FP)"]
+    requires: [epi.foundations]
+  - id: epi.bias
+    title: Bias, confounding and effect modification
+    level: advanced-undergraduate
+    area: Epidemiological methods
+    concepts: [Selection bias, Information bias (epidemiology)|Information bias, Confounding, Effect modification|Interaction (statistics), Random error|Observational error, Internal validity, External validity, Reverse causation]
+    requires: [epi.designs, math.statistics]
+  - id: epi.outbreak
+    title: Outbreak investigation
+    level: advanced-undergraduate
+    area: Outbreak investigation
+    concepts: [Outbreak investigation|Outbreak, Case definition, Attack rate, Line list, Index case, Point source outbreak, Contact tracing]
+    equations: ["attack rate = cases / population at risk during the outbreak"]
+    requires: [epi.surveillance, epi.measures]
+  - id: epi.transmission
+    title: Infectious disease transmission
+    level: advanced-undergraduate
+    area: Infectious disease epidemiology
+    topics: [disease transmission, transmission dynamics]
+    concepts: [Infectious disease epidemiology, Chain of infection, Transmission (medicine)|Mode of transmission, Basic reproduction number|R0, Effective reproduction number, Serial interval, Incubation period, Herd immunity, Vector-borne disease]
+    equations: ["herd immunity threshold = 1 - 1/R0"]
+    requires: [epi.foundations, bio.microbiology, bio.immunology]
+  - id: epi.vaccinology
+    title: Vaccinology
+    level: graduate
+    area: Vaccinology
+    concepts: [Vaccine, Vaccine efficacy, Vaccine effectiveness, Correlates of protection, Immunologic adjuvant|Adjuvant, Waning immunity, Test-negative design]
+    equations: ["VE = 1 - RR (risk in vaccinated / risk in unvaccinated)"]
+    requires: [epi.transmission, bio.immunology, epi.designs]
+  - id: epi.modeling
+    title: Mathematical modelling of infectious diseases
+    level: graduate
+    area: Epidemiological modeling
+    topics: [epidemic modeling, epidemic modelling, infectious disease modeling, infectious disease modelling]
+    concepts: [Compartmental models in epidemiology|Compartmental model, SIR model, SEIR model, Force of infection, Stochastic epidemic model, Agent-based model, Model calibration, Sensitivity analysis]
+    equations: ["dS/dt = -β·S·I/N;  dI/dt = β·S·I/N - γ·I;  dR/dt = γ·I", "R0 = β/γ in the basic SIR model"]
+    requires: [epi.transmission, math.differential-equations]
+  - id: epi.causal
+    title: Causal inference
+    level: graduate
+    area: Causal inference
+    concepts: [Rubin causal model|Potential outcomes, Directed acyclic graph, Propensity score matching|Propensity score, Instrumental variables estimation|Instrumental variable, Inverse probability weighting, Target trial emulation, Bradford Hill criteria]
+    requires: [epi.bias, math.biostatistics]
+  - id: epi.chronic
+    title: Chronic disease epidemiology and screening
+    level: graduate
+    area: Chronic disease epidemiology
+    concepts: [Chronic condition|Chronic disease, Risk factor, Life course epidemiology, Screening (medicine)|Screening, Lead time bias, Length time bias, Dose–response relationship]
+    requires: [epi.designs, epi.bias]
+  - id: epi.environmental
+    title: Environmental health
+    level: graduate
+    area: Environmental health
+    concepts: [Environmental health, Exposure assessment, Air pollution, Toxicology, One Health, Effects of climate change on human health]
+    requires: [epi.designs, chem.general]
+  - id: epi.global
+    title: Global health
+    level: graduate
+    area: Global health
+    concepts: [Global health, Disease burden, Disability-adjusted life year|DALY, Health equity, Social determinants of health, Neglected tropical diseases, Pandemic prevention|Pandemic preparedness]
+    equations: ["DALY = YLL + YLD"]
+    requires: [epi.foundations]
+  - id: epi.research
+    title: Research frontiers in epidemiology
+    level: research
+    area: Research
+    concepts: [Genomic epidemiology, Phylodynamics, Nowcasting (epidemiology)|Nowcasting]
+    open:
+      - Where and when emerging infections will spill over from animals to people
+      - Which immune markers predict protection by dengue vaccines
+      - How durable the effect of Wolbachia releases on dengue transmission is over many years
+    requires: [epi.modeling, epi.causal, epi.vaccinology, bio.genomics]
