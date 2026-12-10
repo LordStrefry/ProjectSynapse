@@ -7,6 +7,7 @@ that actually work.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 
 def _app(args, refresh: bool = True):
@@ -71,6 +72,9 @@ def cmd_ingest(args) -> int:
         options = dict(use_ai=not args.no_ai, lookup_metadata=False if args.no_lookup else (True if args.lookup else None),
                        allow_sensitive=args.allow_sensitive, approve_external_ai=args.approve_external_ai,
                        progress=progress, actor="cli")
+        target = Path(args.target).expanduser() if not args.target.startswith(("http://", "https://")) else None
+        if not args.reprocess and target is not None and (target.is_dir() or target.suffix.lower() == ".zip"):
+            return _ingest_many(app, args, target, progress)
         try:
             if args.reprocess:
                 result = app.ingest.reprocess(args.target, **options)
@@ -296,9 +300,44 @@ def cmd_voice(args) -> int:
     return 2
 
 
+def _ingest_many(app, args, target: Path, progress) -> int:
+    """A folder or a ZIP archive: a quick first pass now, the slower analysis queued in the research queue."""
+    import sys
+
+    from .ingest import IngestError
+
+    options = dict(privacy=args.privacy, project=args.project, actor="cli", allow_sensitive=args.allow_sensitive,
+                   analyze=False if args.no_analysis else None, when="now" if args.analyze_now else "tonight",
+                   progress=progress)
+    try:
+        if target.is_dir():
+            out = app.ingest.bulk.ingest_folder(target, recursive=not args.no_recurse, **options)
+        else:
+            if not target.is_file():
+                print(f"Not ingested: no such file: {target}", file=sys.stderr)
+                return 1
+            out = app.ingest.bulk.ingest_archive(target.read_bytes(), target.name, **options)
+    except IngestError as exc:
+        print(f"Not ingested: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        return 0
+    print(out["message"])
+    for item in out["items"]:
+        if item["status"] in ("created", "updated"):
+            print(f"  + {item['name']}  ->  {item['note_title'] or item['note_id']}")
+        elif item["status"] != "duplicate" or args.verbose:
+            print(f"  {'!' if item['status'] in ('failed', 'blocked') else '-'} {item['name']}: {item['message']}")
+    if out["task"]:
+        print(f"Research queue: {out['task']['title']} ({out['task']['state_label']}, task {out['task']['id']})")
+    return 0
+
+
 def register(sub) -> None:
-    p = sub.add_parser("ingest", help="add a document, data file, bibliography, chat export or web page")
-    p.add_argument("target", nargs="?", help="file path, http(s) address, or an ingest id with --reprocess")
+    p = sub.add_parser("ingest", help="add a document, folder, ZIP archive, bibliography, chat export or web page")
+    p.add_argument("target", nargs="?", help="file, folder or ZIP path, http(s) address, or an ingest id with "
+                                             "--reprocess")
     p.add_argument("--privacy", choices=["public", "personal", "private", "academic-confidential", "restricted"])
     p.add_argument("--project", help="project note id or title to associate")
     p.add_argument("--title")
@@ -312,6 +351,12 @@ def register(sub) -> None:
     p.add_argument("--replace", action="store_true",
                    help="if this work (same DOI/PMID) already has a document, attach this copy to its note instead")
     p.add_argument("--reprocess", action="store_true", help="re-run extraction for an ingest id")
+    p.add_argument("--no-recurse", action="store_true", help="folders: only the files directly in the folder")
+    p.add_argument("--no-analysis", action="store_true",
+                   help="folders and archives: do not queue the slower analysis of the new documents")
+    p.add_argument("--analyze-now", action="store_true",
+                   help="folders and archives: run the slower analysis as soon as the queue allows (default: tonight)")
+    p.add_argument("--verbose", "-v", action="store_true", help="folders and archives: also list duplicates")
     p.add_argument("--list", action="store_true", help="list ingested files")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--json", action="store_true")

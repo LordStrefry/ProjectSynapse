@@ -52,9 +52,10 @@ KINDS = {
     "gaps": "Find unanswered questions",
     "contradictions": "Look for contradicting evidence",
     "verify": "Check claims against their sources",
+    "analyze": "Analyse added documents in depth",
 }
 DEFAULT_QUEUE = {"question": "interactive", "investigate": "deep", "learn": "background", "monitor": "background",
-                 "gaps": "background", "contradictions": "deep", "verify": "background"}
+                 "gaps": "background", "contradictions": "deep", "verify": "background", "analyze": "background"}
 ORIGINS = ("user", "phone", "gap", "curriculum", "monitor", "system", "subtask")
 RECURRENCE = re.compile(r"^(daily|weekly|monthly|every (\d{1,3}) (hours?|days?|weeks?))$")
 LEASE_SECONDS = 300

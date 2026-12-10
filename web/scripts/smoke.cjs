@@ -267,6 +267,33 @@ async function main() {
     if (!items.some((i) => i.title === "Smoke test flag")) throw new Error("the decision was not recorded");
   });
 
+  await check("a ZIP archive and a folder are added as batches", async () => {
+    const zipPath = path.join(TMP, "smoke-library.zip");
+    const folderPath = path.join(TMP, "Smoke folder");
+    fs.mkdirSync(path.join(folderPath, "sub"), { recursive: true });
+    fs.writeFileSync(path.join(folderPath, "vectors.md"), "# Smoke vectors\n\nAedes aegypti transmits dengue virus.\n");
+    fs.writeFileSync(path.join(folderPath, "sub", "serotypes.md"), "# Smoke serotypes\n\nThere are four dengue serotypes.\n");
+    const made = spawnSync(PYTHON, ["-c", [
+      "import sys, zipfile",
+      "z = zipfile.ZipFile(sys.argv[1], 'w')",
+      "z.writestr('papers/smoke-a.md', '# Smoke archive A\\n\\nNon-neutralizing antibodies can enhance dengue.\\n')",
+      "z.writestr('papers/smoke-b.md', '# Smoke archive B\\n\\nWolbachia reduces dengue transmission in trials.\\n')",
+      "z.writestr('papers/run.exe', 'MZ')",
+      "z.close()",
+    ].join("\n"), zipPath]);
+    if (made.status !== 0) throw new Error("could not make the test archive: " + made.stderr);
+    await page.goto(base + "/ingest");
+    await page.locator('input[type="file"]').first().setInputFiles(zipPath);
+    const archive = page.locator(".ingest-item", { hasText: "smoke-library.zip" });
+    await archive.locator(".batch").getByText("2 added").waitFor({ timeout: 30000 });
+    await archive.getByText("Not added (1)").waitFor({ timeout: 5000 });
+    await page.locator('input[type="file"][webkitdirectory]').setInputFiles(folderPath);
+    const batch = page.locator(".ingest-item", { hasText: "Smoke folder" });
+    await batch.locator(".batch").getByText("2 added").waitFor({ timeout: 30000 });
+    const { batches } = await api("/api/ingest/batches");
+    if (batches.length < 2 || !batches.some((b) => b.task)) throw new Error("the batches or their analysis task are missing");
+  });
+
   await check("discoveries open", async () => {
     await page.goto(base + "/discover");
     await page.locator("h1").first().waitFor({ timeout: 15000 });

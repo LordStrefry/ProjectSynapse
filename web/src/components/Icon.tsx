@@ -44,6 +44,7 @@ const PATHS: Record<string, string> = {
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
   download: "M12 4v12M7 11l5 5 5-5M4 20h16",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z",
   menu: "M4 7h16M4 12h16M4 17h16",
   dot: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
   history: "M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5M12 8v4l3 2",

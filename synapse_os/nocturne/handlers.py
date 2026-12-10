@@ -435,10 +435,61 @@ class VerifyHandler(Handler):
         return "done"
 
 
+class AnalyzeHandler(Handler):
+    """The slower pass over documents added quickly (archives, folders): read each one with a model, check its
+    metadata online where its privacy allows, and check the claims in its note against their sources.
+
+    Every document is its own checkpointed stage, so a paused or interrupted task resumes with the next document.
+    Models are local unless the task's budget allows others; a document whose model call is refused is still
+    processed with the local tools and says so in its note.
+    """
+
+    def run(self, ctx: TaskContext) -> str:
+        from ..ingest import IngestError
+
+        batch = ctx.task["origin_ref"]
+
+        def find() -> dict:
+            q = "SELECT id FROM ingested_files WHERE pass = 'quick'" + (" AND batch_id = ?" if batch else "")
+            return {"ids": [r["id"] for r in ctx.app.db.query(q + " ORDER BY ingested", (batch,) if batch else ())]}
+
+        ids = ctx.stage("find", "planning", "Finding the documents to analyse", find)["ids"]
+        outcome: dict[str, int] = {}
+        for n, ingest_id in enumerate(ids):
+            def read(ingest_id=ingest_id, n=n) -> dict:
+                ctx.progress(n / max(1, len(ids)), f"Analysing document {n + 1} of {len(ids)}")
+                row = ctx.app.db.one("SELECT pass, note_id FROM ingested_files WHERE id = ?", (ingest_id,))
+                if row is None:
+                    return {"status": "gone"}
+                if row["pass"] == "full":  # analysed already (by an earlier run that stopped before saving)
+                    return {"status": "analysed", "note_id": row["note_id"]}
+                if row["pass"] != "quick":
+                    return {"status": row["pass"] or "skipped"}
+                try:
+                    res = ctx.app.ingest.reprocess(ingest_id, use_ai=True, actor="research queue")
+                except (IngestError, LookupError) as exc:
+                    ctx.app.db.execute("UPDATE ingested_files SET pass = 'failed', error = ? WHERE id = ?",
+                                       (str(exc)[:500], ingest_id))
+                    return {"status": "failed", "message": str(exc)[:300]}
+                return {"status": "analysed", "note_id": (res.note or {}).get("id"),
+                        "provider": (res.ai or {}).get("provider")}
+
+            # Two stages per document, each checkpointed: a pause during the claim checks keeps the reading.
+            result = ctx.stage(f"doc:{ingest_id}", "analyzing", "Analysing the documents", read)
+            outcome[result["status"]] = outcome.get(result["status"], 0) + 1
+            if result["status"] == "analysed" and result.get("note_id"):
+                ctx.stage(f"claims:{ingest_id}", "verifying", "Checking the claims in the documents",
+                          lambda note_id=result["note_id"]: {"claims": verify_notes(ctx, [note_id])["claims"]})
+        ctx.progress(1.0)
+        ctx.note(f"Analysed {outcome.get('analysed', 0)} of {len(ids)} document(s)"
+                 + (f"; {outcome['failed']} could not be analysed" if outcome.get("failed") else ""))
+        return "done"
+
+
 HANDLERS: dict[str, Handler] = {
     "question": QuestionHandler(), "learn": DecomposeHandler(), "investigate": DecomposeHandler(),
     "monitor": MonitorHandler(), "gaps": GapsHandler(), "contradictions": ContradictionsHandler(),
-    "verify": VerifyHandler(),
+    "verify": VerifyHandler(), "analyze": AnalyzeHandler(),
 }
 
 

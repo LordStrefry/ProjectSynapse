@@ -33,7 +33,8 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
 TEXT_EXTS = {".txt", ".text", ".log"}
 MARKDOWN_EXTS = {".md", ".markdown"}
 SUPPORTED = ({".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".csv", ".tsv", ".html", ".htm", ".json", ".bib", ".ris",
-              ".ipynb"} | set(CODE_LANGS) | IMAGE_EXTS | TEXT_EXTS | MARKDOWN_EXTS)
+              ".ipynb", ".epub"} | set(CODE_LANGS) | IMAGE_EXTS | TEXT_EXTS | MARKDOWN_EXTS)
+EPUB_MAX_CHAPTER = 8 * 1024 * 1024  # bytes of one chapter file read from a book
 IDENTIFIER_COLUMNS = re.compile(
     r"^(?:.*[_\s-])?(?:ssn|social[_\s-]?security|mrn|medical[_\s-]?record|patient[_\s-]?(?:id|name)|participant[_\s-]?"
     r"(?:id|name)|subject[_\s-]?name|first[_\s-]?name|last[_\s-]?name|surname|full[_\s-]?name|dob|date[_\s-]?of[_\s-]?"
@@ -87,7 +88,7 @@ def _check_zip(data: bytes) -> None:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             total = sum(i.file_size for i in zf.infolist())
     except zipfile.BadZipFile as exc:
-        raise UnsupportedFile("The file is damaged or not a valid Office document.") from exc
+        raise UnsupportedFile("The file is damaged, or it is not the kind of file its name says.") from exc
     if total > MAX_ZIP_UNCOMPRESSED:
         raise UnsupportedFile("The document expands to an unusually large size and was not opened (possible zip bomb).")
 
@@ -731,6 +732,140 @@ def _ts(value) -> str | None:
         return None
 
 
+# ---------------------------------------------------------------------------------------------- EPUB
+_OPF_NS = {"opf": "http://www.idpf.org/2007/opf", "dc": "http://purl.org/dc/elements/1.1/",
+           "c": "urn:oasis:names:tc:opendocument:xmlns:container"}
+# Font obfuscation is part of the EPUB standard and is not DRM; any other encryption of content is.
+_FONT_OBFUSCATION = ("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
+
+
+def _xml(data: bytes):
+    """Parse a small XML file from a book. Entity declarations are refused (no entity expansion attacks)."""
+    import xml.etree.ElementTree as ET
+
+    if b"<!ENTITY" in data[:65536].upper():
+        raise UnsupportedFile("The EPUB contains XML entity declarations and was not opened.")
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise UnsupportedFile(f"The EPUB is damaged ({exc}).") from exc
+
+
+def _epub_drm(zf: zipfile.ZipFile, names: set[str]) -> bool:
+    if "META-INF/rights.xml" in names:
+        return True
+    if "META-INF/encryption.xml" not in names:
+        return False
+    root = _xml(zf.read("META-INF/encryption.xml"))
+    for method in root.iter():
+        if method.tag.endswith("EncryptionMethod") and method.get("Algorithm", "") not in _FONT_OBFUSCATION:
+            return True
+    return False
+
+
+def read_member(zf: zipfile.ZipFile, name, cap: int) -> bytes:
+    """Read one file from an archive, never more than ``cap`` bytes, whatever its header claims."""
+    with zf.open(name) as fh:
+        data = fh.read(cap + 1)
+    if len(data) > cap:
+        label = name if isinstance(name, str) else name.filename
+        raise UnsupportedFile(f"{label} is larger than {max(1, cap // (1024 * 1024))} MB.")
+    return data
+
+
+def _resolve_href(base: str, href: str) -> str:
+    """A manifest href relative to the package file, as a path inside the archive (never outside it)."""
+    from urllib.parse import unquote
+
+    parts: list[str] = []
+    for seg in (base + unquote(href.split("#", 1)[0])).split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return "/".join(parts)
+
+
+def _epub_metadata(opf, out: Extracted) -> dict:
+    meta: dict = {}
+    md = opf.find("opf:metadata", _OPF_NS)
+    if md is None:
+        return meta
+
+    def texts(tag: str) -> list[str]:
+        return [re.sub(r"\s+", " ", e.text).strip() for e in md.findall(f"dc:{tag}", _OPF_NS) if e.text and e.text.strip()]
+
+    if texts("title"):
+        out.title = meta["title"] = texts("title")[0]
+    if texts("creator"):
+        meta["authors"] = texts("creator")[:30]
+    for key, tag in (("publisher", "publisher"), ("published", "date"), ("language", "language"),
+                     ("rights", "rights"), ("description", "description")):
+        if texts(tag):
+            meta[key] = texts(tag)[0][:500]
+    for ident in texts("identifier"):
+        bare = re.sub(r"^(urn:)?(isbn|doi):", "", ident, flags=re.I)
+        digits = re.sub(r"[\s-]", "", bare)
+        if re.fullmatch(r"97[89]\d{10}|\d{9}[\dXx]", digits):
+            meta.setdefault("isbn", digits)
+        elif bare.startswith("10."):
+            meta.setdefault("doi", bare)
+    return meta
+
+
+def extract_epub(data: bytes) -> Extracted:
+    """An EPUB book: its metadata and the text of its chapters in reading order (one chapter per "page").
+
+    DRM-protected books are refused: SYNAPSE does not remove DRM.
+    """
+    _check_zip(data)
+    out = Extracted(kind="epub", page_label="chapter")
+    chapters: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = set(zf.namelist())
+        if _epub_drm(zf, names):
+            raise UnsupportedFile("This EPUB is protected by DRM. SYNAPSE does not remove DRM; use a DRM-free copy "
+                                  "(many open textbooks offer one).")
+        if "META-INF/container.xml" not in names:
+            raise UnsupportedFile("The file is not an EPUB book (it has no META-INF/container.xml).")
+        rootfile = _xml(read_member(zf, "META-INF/container.xml", EPUB_MAX_CHAPTER)).find(".//c:rootfile", _OPF_NS)
+        opf_path = rootfile.get("full-path") if rootfile is not None else None
+        if not opf_path or opf_path not in names:
+            raise UnsupportedFile("The EPUB does not say where its contents are.")
+        opf = _xml(read_member(zf, opf_path, EPUB_MAX_CHAPTER))
+        base = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
+        meta = _epub_metadata(opf, out)
+        manifest = {i.get("id"): (i.get("href") or "", i.get("media-type") or "")
+                    for i in opf.iterfind("opf:manifest/opf:item", _OPF_NS)}
+        total = 0
+        for ref in opf.iterfind("opf:spine/opf:itemref", _OPF_NS):
+            href, media = manifest.get(ref.get("idref"), ("", ""))
+            if media not in ("application/xhtml+xml", "text/html") or not href:
+                continue
+            path = _resolve_href(base, href)
+            if path not in names:
+                out.warnings.append(f"A chapter listed in the book is missing: {href}")
+                continue
+            text = extract_html(read_member(zf, path, EPUB_MAX_CHAPTER)).text.strip()
+            if text:
+                chapters.append(text)
+                total += len(text)
+            if len(chapters) >= MAX_PAGES or total > MAX_TEXT:
+                out.warnings.append("The book is very long; only its first part was read.")
+                break
+    if not chapters:
+        raise UnsupportedFile("No readable text was found in the EPUB.")
+    out.pages = chapters
+    out.text = _clip("\n\n".join(chapters), out.warnings)
+    meta["chapters"] = len(chapters)
+    out.metadata = meta
+    out.language = meta.get("language")
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- dispatch
 def extract(data: bytes, filename: str) -> Extracted:
     ext = Path(filename).suffix.lower()
@@ -745,6 +880,8 @@ def extract(data: bytes, filename: str) -> Extracted:
         return extract_docx(data)
     if ext == ".pptx":
         return extract_pptx(data)
+    if ext == ".epub":
+        return extract_epub(data)
     if ext in (".xlsx", ".xlsm"):
         return extract_xlsx(data)
     if ext in (".csv", ".tsv"):

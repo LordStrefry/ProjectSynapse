@@ -675,3 +675,11 @@ a.list-row:hover { background: rgba(148, 180, 220, 0.06); text-decoration: none;
   .bar-fill { background: CanvasText; }
   .status, .badge, .chip { border: 1px solid CanvasText; }
 }
+
+/* Bulk ingestion: folder button and batch summaries */
+.ingest-folder { margin: 10px 0 4px; gap: 10px; align-items: center; flex-wrap: wrap; }
+.batch { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.batch .row { flex-wrap: wrap; gap: 8px; align-items: center; }
+.batch details summary { cursor: pointer; color: var(--text-2, #a9b4c8); font-size: 0.9rem; }
+.batch-items { list-style: none; margin: 6px 0 0; padding: 0 0 0 4px; max-height: 260px; overflow: auto; font-size: 0.88rem; }
+.batch-items li { padding: 2px 0; overflow-wrap: anywhere; }

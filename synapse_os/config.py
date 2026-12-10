@@ -235,6 +235,15 @@ class BackupConfig(BaseModel):
     keep_monthly: int = 12
 
 
+class IngestConfig(BaseModel):
+    """Limits for archives, folders and batches of files, and the slower analysis that follows a quick first pass."""
+    max_files: int = 2000                 # files in one archive, folder or batch
+    max_total_mb: int = 2048              # their total (uncompressed) size
+    max_compression_ratio: float = 200.0  # an archive member may expand at most this much (zip bombs)
+    min_free_mb: int = 1024               # always leave this much free disk space in the SYNAPSE folder
+    analyze_later: bool = True            # queue the slower pass as a background research task
+
+
 class LearningConfig(BaseModel):
     default_level: Literal["beginner", "undergraduate", "graduate", "professional", "specialist"] = "graduate"
 
@@ -264,6 +273,7 @@ class SynapseConfig(BaseModel):
     nocturne: NocturneConfig = Field(default_factory=NocturneConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
+    ingest: IngestConfig = Field(default_factory=IngestConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
