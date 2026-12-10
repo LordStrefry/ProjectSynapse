@@ -131,6 +131,7 @@ EVIDENCE_LEVELS = {
         EvidenceLevel("case-control", "Case-control study", 4, "observational"),
         EvidenceLevel("cross-sectional", "Cross-sectional study", 3, "observational"),
         EvidenceLevel("ecological", "Ecological study", 3, "observational"),
+        EvidenceLevel("observational", "Observational study (design not stated)", 3, "observational"),
         EvidenceLevel("modeling", "Mathematical / simulation modeling", 3, "other"),
         EvidenceLevel("case-series", "Case series", 2, "descriptive"),
         EvidenceLevel("case-report", "Case report", 2, "descriptive"),

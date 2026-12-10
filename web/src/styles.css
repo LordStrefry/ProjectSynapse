@@ -284,6 +284,11 @@ a.list-row:hover { background: rgba(148, 180, 220, 0.06); text-decoration: none;
 .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .data-table th, .data-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.data-table td { vertical-align: top; }
+.data-table code { font-size: 12px; }
+.data-table .nowrap { white-space: nowrap; }
+.table-scroll { overflow-x: auto; margin-top: 4px; }
+.small { font-size: 12px; }
 .bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .bar-row { display: grid; grid-template-columns: minmax(90px, 38%) 1fr 54px; gap: 10px; align-items: center; width: 100%; padding: 5px 4px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
 .bar-row:disabled { cursor: default; }

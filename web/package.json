@@ -18,7 +18,6 @@
     "graphology": "0.26.0",
     "graphology-layout-forceatlas2": "0.10.1",
     "idb-keyval": "6.3.0",
-    "katex": "0.19.1",
     "marked": "18.4.1",
     "qrcode-generator": "2.0.4",
     "react": "19.3.1",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { Card, Empty, ErrorBox, Modal, Spinner, Status, TypeBadge, toast } from "../components/ui";
+import { Card, Empty, ErrorBox, Modal, Spinner, Status, Toggle, TypeBadge, toast } from "../components/ui";
 import { ApiError, errorText, get, post, put, qs } from "../lib/api";
 import { useServerEvents } from "../lib/events";
 import { fmtDateTime, fmtWhen, humanize } from "../lib/format";
@@ -195,7 +195,8 @@ export function Notes({ offline, onNewNote }: { offline: boolean; onNewNote: (ti
 }
 
 // --------------------------------------------------------------------------------------------- one note
-export function NoteView({ id, offline }: { id: string; offline: boolean }) {
+export function NoteView({ id, offline, admin = false }: { id: string; offline: boolean; admin?: boolean }) {
+  const [forgetting, setForgetting] = useState(false);
   useLabels();
   const { query } = useLocation();
   const [detail, setDetail] = useState<any>(null);
@@ -237,9 +238,11 @@ export function NoteView({ id, offline }: { id: string; offline: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, offline, tick]);
 
-  useServerEvents(["note.updated", "note.removed"], (_kind, data) => {
+  const [removed, setRemoved] = useState(false);
+  useServerEvents(["note.updated", "note.removed"], (kind, data) => {
     if (data?.id !== id) return;
-    if (editing) setChangedOnDisk(true);
+    if (kind === "note.removed") setRemoved(true); // forgotten here, or deleted in Obsidian: nothing left to load
+    else if (editing) setChangedOnDisk(true);
     else setTick((t) => t + 1);
   });
 
@@ -249,6 +252,14 @@ export function NoteView({ id, offline }: { id: string; offline: boolean }) {
     return m;
   }, [detail]);
 
+  if (removed && !editing)
+    return (
+      <div className="page">
+        <Empty icon="trash" title="This note was removed">
+          It was forgotten or deleted from the vault. <Link to="/notes">Back to notes</Link>
+        </Empty>
+      </div>
+    );
   if (error) return <div className="page"><ErrorBox error={error} retry={() => setTick((t) => t + 1)} /></div>;
   if (!detail) return <div className="page"><Spinner label="Opening the note…" /></div>;
 
@@ -321,8 +332,14 @@ export function NoteView({ id, offline }: { id: string; offline: boolean }) {
               <Icon name="external" size={15} /> Obsidian
             </a>
           )}
+          {n.type !== "system" && !editing && (
+            <button className="btn btn-ghost" disabled={offline} onClick={() => setForgetting(true)} title="Remove this note and everything derived from it">
+              <Icon name="trash" size={15} /> Forget
+            </button>
+          )}
         </div>
       </header>
+      {forgetting && <ForgetNote id={id} title={n.title} type={n.type} admin={admin} onClose={() => setForgetting(false)} />}
 
       {savedAt && <p className="hint">Offline copy saved {fmtWhen(new Date(savedAt).toISOString())}.</p>}
 
@@ -589,6 +606,60 @@ export function NewNote({ initialTitle, offline, onClose }: { initialTitle?: str
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+/** Forget a note: the file goes to SYNAPSE's trash and every derived record (index, vectors, links, claims, memories) is removed. */
+function ForgetNote({ id, title, type, admin, onClose }: { id: string; title: string; type: string; admin: boolean; onClose: () => void }) {
+  const [permanent, setPermanent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const forget = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await post<{ removed: string[]; notes: string[] }>("/api/memory/forget", { target: id, permanent });
+      toast(permanent ? `Permanently deleted “${title}”.` : `Forgot “${title}”.`, "good", undefined, 8000);
+      for (const note of (r.notes ?? []).slice(0, 2)) toast(note, "info", undefined, 12000);
+      navigate("/notes");
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={`Forget “${title}”?`} onClose={onClose}>
+      <div className="form">
+        <p>
+          SYNAPSE moves the note file to its trash and removes everything derived from it: search entries, meaning vectors, graph links, claims and
+          memories{type === "conversation" ? ", and the conversation's messages" : ""}. Other notes that link to it are not edited.
+        </p>
+        {admin ? (
+          <Toggle checked={permanent} onChange={setPermanent} label="Delete permanently" />
+        ) : (
+          <p className="hint">Permanent deletion, which also clears version history and backups, is available on your computer.</p>
+        )}
+        {permanent ? (
+          <p className="callout-box warn">
+            <Icon name="alert" />
+            It is also removed from version history, the trash and every backup snapshot. This cannot be undone.
+          </p>
+        ) : (
+          <p className="hint">
+            Until the trash is emptied it can be restored with <code>synapse trash</code>. Copies in existing backups remain until those backups expire.
+          </p>
+        )}
+        {error && <div className="callout-box error"><Icon name="alert" />{error}</div>}
+        <div className="row">
+          <button className="btn btn-danger" onClick={forget} disabled={busy}>
+            <Icon name="trash" size={15} /> {busy ? "Forgetting…" : permanent ? "Delete permanently" : "Forget"}
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </div>
     </Modal>
   );
 }

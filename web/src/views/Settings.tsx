@@ -76,6 +76,7 @@ export function Settings({ device, offline }: { device: Device | null; offline: 
       )}
 
       {admin && !offline && <Backups />}
+      {admin && !offline && <Activity />}
 
       <Card title="Appearance and accessibility">
         <Toggle checked={motion === "reduced"} onChange={(v) => setMotion(v ? "reduced" : "full")} label="Reduce motion"
@@ -311,6 +312,54 @@ function Backups() {
         </ul>
       ) : (
         data.data && <Empty icon="shield" title="No backups yet" />
+      )}
+    </Card>
+  );
+}
+
+const CHANNEL_LABEL: Record<string, string> = { ai: "AI provider", research: "Research" };
+
+/** The local log of everything sent off this computer (research requests and external AI calls), blocked attempts included. */
+function Activity() {
+  const data = useApi<{ transmissions: any[] }>("/api/transmissions?limit=50");
+  const rows = data.data?.transmissions ?? [];
+  return (
+    <Card title="Outbound activity" id="activity">
+      <p className="hint">
+        Every research request and every call to an AI provider outside this computer, newest first, including attempts that SYNAPSE blocked and why. Questions
+        answered on this computer alone do not appear here. Downloads of the optional search and speech models are not listed.
+      </p>
+      {data.error ? (
+        <div className="callout-box error"><Icon name="alert" />{errorText(data.error)}</div>
+      ) : rows.length > 0 ? (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr><th>When</th><th>Kind</th><th>To</th><th>Purpose</th><th>Result</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="nowrap" title={fmtDateTime(r.ts)}>{fmtWhen(r.ts)}</td>
+                  <td className="nowrap">{CHANNEL_LABEL[r.channel] ?? humanize(r.channel)}</td>
+                  <td className="nowrap"><code>{r.destination}</code></td>
+                  <td>{r.purpose}{r.summary ? <div className="muted small">{r.summary}</div> : null}</td>
+                  <td>
+                    {r.allowed ? (
+                      <Status level="good">Sent{r.bytes_out ? ` · ${fmtBytes(r.bytes_out)}` : ""}</Status>
+                    ) : (
+                      <Status level="warning">Blocked{r.reason ? `: ${r.reason}` : ""}</Status>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : data.data ? (
+        <Empty icon="shield" title="Nothing has been sent off this computer yet" />
+      ) : (
+        <Spinner />
       )}
     </Card>
   );

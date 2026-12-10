@@ -100,6 +100,31 @@ def test_design_keywords(abstract, expected):
     assert rec.study_design == expected and rec.design_basis == "keywords in title/abstract"
 
 
+@pytest.mark.parametrize("title,abstract,types,expected,basis", [
+    # A review that describes transmission models is a review, not a modeling study.
+    ("Harnessing Wolbachia to Reduce Dengue Transmission - a Review",
+     "Wolbachia releases are evaluated with transmission models and field trials.", [], "narrative-review",
+     "the title calls it a review"),
+    # A review that summarises randomized trials is not itself a randomized trial.
+    ("Wolbachia and dengue", "This review summarises randomized controlled trials of Wolbachia releases.", [],
+     "narrative-review", "keywords in title/abstract"),
+    ("Dengue vaccines: a systematic review and meta-analysis of randomized trials", "", [], "meta-analysis",
+     "keywords in title/abstract"),
+    ("An umbrella review of dengue vector control", "", [], "systematic-review", "keywords in title/abstract"),
+    # "Peer review" in a title does not make the article a review.
+    ("Blinding in peer review: a randomized controlled trial", "", [], "rct", "keywords in title/abstract"),
+    # MEDLINE's "Observational Study" type covers several designs; the abstract says which.
+    ("Risk factors for severe dengue", "A case-control study in two hospitals.", ["Observational Study"],
+     "case-control", "publication type 'observational study'; keywords in title/abstract"),
+    ("Risk factors for severe dengue", "Data from two hospitals were analysed.", ["Observational Study"],
+     "observational", "publication type 'observational study'"),
+])
+def test_design_reviews_and_observational_types(title, abstract, types, expected, basis):
+    rec = assess(SourceRecord(title=title, provider="test", abstract=abstract, publication_types=types))
+    assert (rec.study_design, rec.design_basis) == (expected, basis)
+    assert rec.evidence_level == expected
+
+
 def test_query_planning_and_external_decision():
     q = plan_queries("What makes antibody-dependent enhancement particularly dangerous in dengue virus infections?")
     assert q[0].startswith("antibody-dependent enhancement dangerous dengue")

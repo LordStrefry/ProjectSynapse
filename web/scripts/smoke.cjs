@@ -61,6 +61,9 @@ function freePort() {
 
 let page = null;
 let serverOutput = () => "";
+let noteId = "";
+// Requests the test makes on purpose that must fail (the browser logs every failed request as a console error).
+const expectedFailures = new Set();
 
 async function check(name, fn) {
   const t0 = Date.now();
@@ -149,7 +152,10 @@ async function main() {
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   page.on("console", (m) => {
     // Headless Chromium draws WebGL in software and warns about it; that is not an app problem.
-    if (m.type() === "error" && !/GPU stall|WebGL|GL Driver/i.test(m.text())) problems.push(`console error: ${m.text().slice(0, 300)}`);
+    if (m.type() !== "error" || /GPU stall|WebGL|GL Driver/i.test(m.text())) return;
+    const where = m.location() && m.location().url ? ` (${m.location().url})` : "";
+    if (expectedFailures.has(m.location() && m.location().url)) return;
+    problems.push(`console error: ${m.text().slice(0, 300)}${where}`);
   });
   page.on("response", (r) => {
     if (r.status() >= 500) problems.push(`server error ${r.status()}: ${r.request().method()} ${r.url()}`);
@@ -181,6 +187,9 @@ async function main() {
     await dialog.locator("textarea").fill("A note made by the browser smoke test. It mentions dengue virus and vaccines.");
     await page.getByRole("button", { name: "Create note" }).click();
     await page.locator("h1", { hasText: TITLE }).waitFor({ timeout: 20000 });
+    noteId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop());
+    if (!noteId) throw new Error(`unexpected address after creating the note: ${page.url()}`);
+    return noteId;
   });
 
   await check("an edit made on disk appears in the open note", async () => {
@@ -225,6 +234,23 @@ async function main() {
   await check("the device list shows this computer", async () => {
     await page.goto(base + "/settings");
     await page.getByText("This computer").first().waitFor({ timeout: 15000 });
+  });
+
+  await check("forget the note: it leaves the vault, the API and search", async () => {
+    // Open it by id: the conversation about it has the same title.
+    await page.goto(`${base}/notes/${encodeURIComponent(noteId)}`);
+    await page.locator("h1", { hasText: TITLE }).waitFor({ timeout: 15000 });
+    await page.getByRole("button", { name: "Forget" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Forget" }).click();
+    await page.waitForURL(/\/notes$/, { timeout: 15000 });
+    if (findNoteFile(VAULT, TITLE)) throw new Error("the note file is still in the vault");
+    const gone = `${base}/api/notes/${encodeURIComponent(noteId)}`;
+    expectedFailures.add(gone);
+    const status = await page.evaluate(async (url) => (await fetch(url)).status, gone);
+    if (status !== 404) throw new Error(`GET /api/notes/${noteId} answered ${status}, expected 404`);
+    const { results } = await api(`/api/search?q=${encodeURIComponent(TITLE)}`);
+    if (results.some((r) => r.id === noteId || r.title === TITLE)) throw new Error("search still finds the note");
+    return noteId;
   });
 
   await check("no page errors, console errors or server errors", async () => {

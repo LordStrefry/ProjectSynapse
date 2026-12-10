@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Icon, Logo, type IconName } from "./components/Icon";
 import { Palette } from "./components/Palette";
 import { Spinner, Toasts, toast } from "./components/ui";
@@ -11,12 +11,14 @@ import { Link, match, navigate, useLocation } from "./lib/router";
 import { Chat } from "./views/Chat";
 import { Dashboard } from "./views/Dashboard";
 import { Discover } from "./views/Discover";
-import { Graph } from "./views/Graph";
 import { Ingest } from "./views/Ingest";
 import { NewNote, NoteView, Notes } from "./views/Notes";
 import { Pairing } from "./views/Pairing";
 import { Settings } from "./views/Settings";
 import { pairCodeFromHash } from "./lib/pairing";
+
+// The graph view brings the WebGL renderer and layout code; load it only when it is opened.
+const Graph = lazy(() => import("./views/Graph").then((m) => ({ default: m.Graph })));
 
 export interface Device {
   id: string;
@@ -191,8 +193,13 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
   else if (path === "/chat") view = <Chat offline={unreachable} key="chat" />;
   else if ((p = match("/chat/:id", path))) view = <Chat offline={unreachable} conversationId={p.id} key="chat" />;
   else if (path === "/notes") view = <Notes offline={unreachable} onNewNote={openNewNote} />;
-  else if ((p = match("/notes/:id", path))) view = <NoteView id={p.id} offline={unreachable} key={p.id} />;
-  else if (path === "/graph") view = <Graph offline={unreachable} />;
+  else if ((p = match("/notes/:id", path))) view = <NoteView id={p.id} offline={unreachable} admin={Boolean(device?.scopes?.includes("admin"))} key={p.id} />;
+  else if (path === "/graph")
+    view = (
+      <Suspense fallback={<div className="page"><Spinner label="Loading the graph…" /></div>}>
+        <Graph offline={unreachable} />
+      </Suspense>
+    );
   else if (path === "/discover") view = <Discover offline={unreachable} />;
   else if (path === "/ingest") view = <Ingest offline={unreachable} />;
   else if (path === "/settings") view = <Settings device={device} offline={unreachable} />;

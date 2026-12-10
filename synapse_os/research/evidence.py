@@ -19,7 +19,7 @@ TYPE_MAP = [
     (r"practice guideline|^guideline$|consensus development conference", "guideline"),
     (r"randomi[sz]ed controlled trial|^randomizedcontrolledtrial$|equivalence trial|pragmatic clinical trial", "rct"),
     (r"controlled clinical trial|clinical trial, phase|^clinical trial$|^clinicaltrial$|clinical study", "non-randomized-trial"),
-    (r"observational study|^observational$", "cohort"),
+    (r"observational study|^observational$", "observational"),
     (r"case reports?|^casereport$", "case-report"),
     (r"^review$|scoping review|^review-article$", "narrative-review"),
     (r"^preprint$|posted-content", "preprint"),
@@ -28,9 +28,20 @@ TYPE_MAP = [
 # describes a study design takes precedence over these labels.
 WEAK_TYPES = re.compile(r"editorial|comment|letter|^news$|opinion", re.I)
 
-KEYWORD_RULES = [
+# Synthesis designs are checked first: a review describes the trials or models it summarises, and
+# those words must not make it look like a trial or a model itself.
+SYNTHESIS_RULES = [
     ("meta-analysis", r"\bmeta-?analys[ie]s\b|\bpooled analysis\b"),
-    ("systematic-review", r"\bsystematic(?:ally)? review(?:ed)?\b|\bprisma\b"),
+    ("systematic-review", r"\bsystematic(?:ally)? review(?:ed)?\b|\bprisma\b|\bumbrella review\b"),
+    ("narrative-review", r"\bthis (?:narrative |scoping |literature |critical |mini-?)?review\b|\bnarrative review\b"
+                         r"|\bscoping review\b|\breview article\b"),
+]
+# In a title, "review" or "overview" names the kind of article ("... - a Review"); "peer review" does not.
+REVIEW_TITLE = re.compile(r"(?<!peer )(?<!peer-)\breview\b|\boverview\b", re.I)
+# The designs MEDLINE's "Observational Study" type covers; which one it is comes from the abstract.
+OBSERVATIONAL = ("cohort", "case-control", "cross-sectional", "ecological")
+
+KEYWORD_RULES = [
     ("rct", r"\brandomi[sz]ed\b.{0,40}\b(?:trial|controlled)\b|\bplacebo-controlled\b"),
     ("non-randomized-trial", r"\b(?:single-arm|open-label|non-randomi[sz]ed|phase (?:i|ii|1|2))\b.{0,30}\btrial\b"),
     ("cohort", r"\b(?:prospective|retrospective|longitudinal|population-based)?\s*cohort\b"),
@@ -60,20 +71,29 @@ def classify_design(record: SourceRecord) -> tuple[str, str]:
     if record.kind == "guideline":
         return "guideline", "issuing organisation"
     types = [t.strip().lower() for t in record.publication_types if t]
+    text = f"{record.title}. {record.abstract or ''}".lower()
     for pattern, design in TYPE_MAP:
         for t in types:
             if re.search(pattern, t):
                 if design == "preprint":
                     break
+                if design == "observational":
+                    for key, rule in KEYWORD_RULES:
+                        if key in OBSERVATIONAL and re.search(rule, text, re.S):
+                            return key, f"publication type '{t}'; keywords in title/abstract"
                 return design, f"publication type '{t}'"
-    text = f"{record.title}. {record.abstract or ''}".lower()
     weak = next((t for t in types if WEAK_TYPES.search(t)), None)
+    suffix = f" (indexed as '{weak}')" if weak else ""
+    for design, pattern in SYNTHESIS_RULES:
+        if re.search(pattern, text, re.S):
+            return design, "keywords in title/abstract" + suffix
+    if REVIEW_TITLE.search(record.title or ""):
+        return "narrative-review", "the title calls it a review" + suffix
     for design, pattern in KEYWORD_RULES:
         if re.search(pattern, text, re.S):
             if design == "animal" and re.search(r"\b(?:patients?|participants?|children|adults|humans?)\b", text):
                 continue  # human study that mentions animals in passing
-            basis = "keywords in title/abstract"
-            return design, basis + (f" (indexed as '{weak}')" if weak else "")
+            return design, "keywords in title/abstract" + suffix
     if weak and len(record.abstract or "") < 600:
         return "expert-opinion", f"publication type '{weak}'"
     if record.kind == "preprint":
