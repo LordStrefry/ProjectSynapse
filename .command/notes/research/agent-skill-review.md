@@ -18,3 +18,15 @@ and stable entity identity on the existing graph. No external skill code was ins
 
 The audit compared upstream sources and selected scripts at their recorded commits with the
 current SYNAPSE source tree. Candidate provider and desktop workflows remain unverified in live use.
+
+## ERU transport follow-up
+
+Reused the existing SQLite cache, per-host intervals, timeout bounds and source error reporting.
+Each actual retry now consumes the same outbound request budget as the first attempt. HTTP-date
+and numeric retry hints are honored within the short wait allowance. A longer hint produces a
+source error and leaves the other providers' results available. Existing cached responses still
+skip the outbound budget.
+
+Verification on Linux with recorded fixtures: `python -m pytest -ra tests/test_research.py
+tests/test_nocturne.py` passed 57 tests, including numeric and HTTP-date hints, retry request
+accounting and cache-hit behavior. Ruff passed. No live API requests were issued.

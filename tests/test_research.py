@@ -141,3 +141,40 @@ def test_query_planning_and_external_decision():
     assert not needs_external("How does ADE work?", strong, "standard")[0]
     assert not needs_external("anything", None, "local")[0]
     assert needs_external("How does ADE work?", strong, "deep")[0]
+
+
+@pytest.mark.parametrize("header", ["15", "Thu, 10 Dec 2026 15:00:15 GMT"])
+def test_long_retry_after_is_reported_without_an_early_retry(app, monkeypatch, header):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(rhttp, "utcnow", lambda: datetime(2026, 12, 10, 15, tzinfo=timezone.utc))
+    calls = []
+
+    def limited(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": header})
+
+    client = ResearchEngine(app, transport=httpx.MockTransport(limited)).client
+    with pytest.raises(rhttp.SourceHTTPError, match="retry after 15s; skipped this source"):
+        client.get("https://registry.example/works")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_retries_consume_the_outbound_request_budget_and_cache_hits_do_not(app, limit):
+    calls = []
+
+    def transient(request):
+        calls.append(request)
+        return httpx.Response(503, headers={"Retry-After": "0"}) if len(calls) == 1 else httpx.Response(200, json={})
+
+    client = ResearchEngine(app, transport=httpx.MockTransport(transient)).client
+    url = "https://registry.example/works"
+    with rhttp.request_budget(rhttp.RequestBudget(limit)) as budget:
+        if limit == 1:
+            with pytest.raises(rhttp.BudgetExhausted):
+                client.get(url)
+        else:
+            assert client.get(url).status == 200
+            assert client.get(url).from_cache
+    assert len(calls) == budget.used == limit
