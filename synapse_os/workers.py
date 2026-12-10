@@ -48,9 +48,11 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
 
     def discoveries():
         # Local analysis of the knowledge base only; approving a suggestion is what starts any research.
-        if app.db.get_meta("discovery_epoch") != app.db.get_meta("index_epoch"):
+        epoch = app.db.get_meta("index_epoch") or "0"
+        if app.db.get_meta("discovery_epoch") != epoch:
             app.discovery.refresh()
-            app.db.set_meta("discovery_epoch", app.db.get_meta("index_epoch") or "0")
+            app.curation.find_duplicates(flag=True)
+            app.db.set_meta("discovery_epoch", epoch)
 
     threads.append(_loop("embeddings", 5.0, stop, embed))
     threads.append(_loop("housekeeping", 3600.0, stop, housekeeping))

@@ -129,8 +129,10 @@ def claim_status(claim_id: str, body: StatusBody, app=Depends(core), dev: Device
 @router.get("/review")
 def review(app=Depends(core), dev: Device = Depends(require("read")), status: str | None = "open",
            kind: str | None = None, limit: int = 200):
-    return {"items": app.review.list(status=status or None, kind=kind, limit=max(1, min(limit, 1000))),
-            "counts": app.review.counts()}
+    items = app.review.list(status=status or None, kind=kind, limit=max(1, min(limit, 1000)))
+    for item in items:
+        item["actions"] = app.curation.actions_for(item["kind"]) if item["status"] == "open" else {}
+    return {"items": items, "counts": app.review.counts()}
 
 
 class ReviewAction(BaseModel):
@@ -140,19 +142,16 @@ class ReviewAction(BaseModel):
 
 @router.post("/review/{item_id}")
 def review_action(item_id: str, body: ReviewAction, app=Depends(core), dev: Device = Depends(require("write"))):
-    actions = getattr(app, "curation", None)
+    """Decide a review item. Decisions are written into the note concerned (for example a relationship's status)."""
     item = app.review.get(item_id)
     if item is None:
         raise HTTPException(404, "No such review item")
-    if actions is not None:
-        try:
-            return actions.apply_review(item, body.action, note=body.note, actor=dev.id)
-        except LookupError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-    app.review.resolve(item_id, body.note or body.action, status="resolved" if body.action != "dismiss" else "dismissed")
-    return {"ok": True}
+    try:
+        return app.curation.apply_review(item, body.action, note=body.note, actor=dev.id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409 if "already" in str(exc) else 400, str(exc)) from exc
 
 
 __all__ = ["router", "device_for"]

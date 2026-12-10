@@ -28,6 +28,7 @@ from ..util import WINDOWS_RESERVED, iso, sha256_bytes, short_hash, utcnow
 
 TMP_MARKER = ".synapse-tmp-"
 _BAD_COMPONENT_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
+_TRASH_BATCH = re.compile(r"^\d{8}T\d{6}Z$")
 
 
 class VaultPathError(ValueError):
@@ -326,6 +327,56 @@ class VaultFS:
                 shutil.rmtree(folder, ignore_errors=True)
                 removed += 1
         return removed
+
+    def list_trash(self, limit: int = 500) -> list[dict]:
+        """Files in SYNAPSE's trash, most recently deleted first."""
+        out: list[dict] = []
+        if not self.trash_dir.exists():
+            return out
+        batches = sorted((p for p in self.trash_dir.iterdir() if p.is_dir() and _TRASH_BATCH.match(p.name)),
+                         key=lambda p: p.name, reverse=True)
+        for batch in batches:
+            deleted = f"{batch.name[:4]}-{batch.name[4:6]}-{batch.name[6:8]}T{batch.name[9:11]}:{batch.name[11:13]}:" \
+                      f"{batch.name[13:15]}Z"
+            for origin in sorted(batch.rglob("*.origin")):
+                item = origin.with_name(origin.name[: -len(".origin")])
+                if not item.is_file():
+                    continue
+                try:
+                    original = origin.read_text(encoding="utf-8").strip()
+                except OSError:
+                    continue
+                out.append({"id": f"{batch.name}/{item.relative_to(batch).as_posix()}", "path": original,
+                            "deleted": deleted, "size": item.stat().st_size})
+                if len(out) >= limit:
+                    return out
+        return out
+
+    def restore_from_trash(self, entry_id: str, actor: str = "user") -> str:
+        """Put a trashed file back (under a new name if its place is taken). Returns its vault path."""
+        batch, _, inner = (entry_id or "").partition("/")
+        if not _TRASH_BATCH.match(batch) or not inner:
+            raise VaultPathError("invalid trash entry")
+        inner = self.validate_rel(inner)
+        item = self.trash_dir / batch / inner
+        origin = item.with_name(item.name + ".origin")
+        if not item.is_file():
+            raise FileNotFoundError(entry_id)
+        rel = self.validate_rel(origin.read_text(encoding="utf-8").strip() if origin.exists() else inner)
+        folder, _, name = rel.rpartition("/")
+        stem, dot, suffix = name.rpartition(".")
+        if self.exists(rel) or (dot and any(Path(f.rel_path).stem.casefold() == stem.casefold()
+                                            for f in self.iter_files((f".{suffix}",)))):
+            rel = self.unique_path(folder, f"{stem} (restored)", f".{suffix}" if dot else "")
+        self.write_bytes_atomic(rel, item.read_bytes(), expected_hash="", actor=actor)
+        item.unlink()
+        origin.unlink(missing_ok=True)
+        stop = self.trash_dir
+        parent = item.parent
+        while parent != stop and parent.exists() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+        return rel
 
     def purge_history_for(self, rel_path: str) -> None:
         shutil.rmtree(self._history_key(self.validate_rel(rel_path)), ignore_errors=True)
