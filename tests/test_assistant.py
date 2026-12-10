@@ -97,8 +97,11 @@ def test_full_pipeline_with_local_model(app, research, ollama):
     ade = parse_note(read(app, titles["Antibody-Dependent Enhancement"]["path"]))
     assert ade.frontmatter["status"] == "ai-generated" and ade.frontmatter["aliases"] == ["ADE"]
     claim = ade.claims[0]
-    assert claim.attrs["status"] == "ai-generated" and claim.attrs["evidence"] == "rct"
-    assert claim.attrs["by"] == "ai/ollama" and claim.attrs["support"].startswith("strong")
+    # CORTEX claim check: the cited abstract states the claim, so it is source-supported and the passage is quoted
+    assert claim.attrs["status"] == "source-supported" and claim.attrs["evidence"] == "rct"
+    assert claim.attrs["by"] == "ai/ollama" and claim.attrs["certainty"] == "moderate"  # one trial, abstract only
+    assert [e.verdict for e in claim.evidence] == ["supports"]
+    assert claim.evidence[0].attrs["method"] == "text-match" and "heterologous serotype" in claim.evidence[0].quote
     assert claim.source_refs == [k["sources"][0]["id"]]
     rels = {(r.rel, r.target): r.attrs for r in ade.relations}
     assert rels[("increases_risk_of", "Severe Dengue")]["status"] == "proposed"

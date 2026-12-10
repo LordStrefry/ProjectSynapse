@@ -82,6 +82,12 @@ class Synapse:
         return ResearchEngine(self)
 
     @cached_property
+    def claims(self):
+        from .cortex.service import ClaimService
+
+        return ClaimService(self)
+
+    @cached_property
     def memory(self):
         from .knowledge.memory import MemoryService
 

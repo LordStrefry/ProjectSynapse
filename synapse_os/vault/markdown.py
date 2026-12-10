@@ -71,7 +71,11 @@ CANONICAL_TITLES = {
     "history": "History",
 }
 
-CLAIM_ATTR_ORDER = ["evidence", "status", "confidence", "sources", "by", "added", "supersedes", "contradicts", "note"]
+CLAIM_ATTR_ORDER = ["evidence", "status", "certainty", "confidence", "sources", "by", "added", "supersedes",
+                    "contradicts", "note"]
+EVIDENCE_ATTR_ORDER = ["checked", "method", "score", "review", "by", "note"]
+# Verdicts an evidence line under a claim can carry ("partly-supports" is accepted as a spelling of "partial").
+EVIDENCE_VERDICTS = ("supports", "partial", "contradicts", "not-addressed", "unverifiable")
 REL_ATTR_ORDER = ["confidence", "evidence", "status", "sources", "by", "note"]
 
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
@@ -82,6 +86,10 @@ _BLOCK_ID_RE = re.compile(r"\s\^([A-Za-z0-9][A-Za-z0-9-]*)\s*$")
 _FOOTNOTE_REF_RE = re.compile(r"\[\^([^\]\s]+)\](?!:)")
 _FOOTNOTE_DEF_RE = re.compile(r"^\[\^([^\]\s]+)\]:\s*(.*)$")
 _LIST_ITEM_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+# An evidence line under a claim:  "    - supports:: [[Source note]] · abstract: Results · “quoted text” [checked:: …]"
+_EVIDENCE_RE = re.compile(r"^(\s+)[-*+]\s+(supports|partial|partly[ -]supports|contradicts|not[ -]addressed|"
+                          r"unverifiable)::\s*(.*)$", re.I)
+_QUOTE_RE = re.compile(r"[“\"](.+?)[”\"](?=\s*(?:\[|$))")
 _TASK_RE = re.compile(r"^(\s*)[-*+]\s+\[([ xX/\-])\]\s+(.*)$")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _TAG_RE = re.compile(r"(?<![\w/#&\]\)\\])#([A-Za-z_][\w/\-]*)")
@@ -219,6 +227,47 @@ def parse_inline_fields(line: str) -> tuple[dict[str, str], str]:
         pos = end + 1
     remainder = re.sub(r"[ \t]{2,}", " ", "".join(out)).rstrip()
     return fields, remainder
+
+
+def parse_evidence_line(match: "re.Match[str]", line_no: int) -> "ClaimEvidence":
+    verdict = match.group(2).lower().replace(" ", "-")
+    verdict = {"partly-supports": "partial", "not-addressed": "not-addressed"}.get(verdict, verdict)
+    attrs, rest = parse_inline_fields(match.group(3))
+    target = None
+    wl = _WIKILINK_RE.search(rest)
+    if wl:
+        target = link_name(split_wikilink(wl.group(2))[0])
+        rest = rest[: wl.start()] + rest[wl.end():]
+    quote = None
+    qm = _QUOTE_RE.search(rest)
+    if qm:
+        quote = qm.group(1).strip()
+        rest = rest[: qm.start()] + rest[qm.end():]
+    location = " ".join(p.strip() for p in rest.split("·") if p.strip()) or None
+    return ClaimEvidence(verdict, target, location, quote, attrs, line_no, raw=match.group(0))
+
+
+def clean_quote(text: str, limit: int = 420) -> str:
+    """A quote safe to put on one Markdown line between curly quotes."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    text = text.replace("[", "(").replace("]", ")").replace("::", ":").replace("“", '"').replace("”", '"')
+    text = re.sub(r"\s\^(?=\S+$)", " ", text)
+    return text[:limit]
+
+
+def format_evidence_line(verdict: str, link: str | None, *, location: str | None = None, quote: str | None = None,
+                         attrs: dict[str, Any] | None = None, indent: str = "    ") -> str:
+    parts = [f"{indent}- {verdict}::"]
+    if link:
+        parts.append(link)
+    if location:
+        parts.append(f"· {clean_quote(location, 80)}")
+    if quote:
+        parts.append(f"· \u201c{clean_quote(quote)}\u201d")
+    fields = format_inline_fields(attrs or {}, EVIDENCE_ATTR_ORDER)
+    if fields:
+        parts.append(fields)
+    return " ".join(parts)
 
 
 def format_inline_fields(attrs: dict[str, Any], order: list[str]) -> str:
@@ -394,12 +443,47 @@ class WikiLink:
 
 
 @dataclass
+class ClaimEvidence:
+    """One source's verdict on a claim, written as an indented line under the claim."""
+
+    verdict: str
+    target: str | None        # link name of the source note
+    location: str | None
+    quote: str | None
+    attrs: dict[str, str]
+    line: int
+    raw: str = ""  # the line exactly as it is in the note
+
+    @property
+    def by(self) -> str:
+        """"synapse" for lines SYNAPSE wrote (they carry a method), "user" for lines you wrote or took over."""
+        who = (self.attrs.get("by") or "").strip().lower()
+        if who in ("me", "user", "you"):
+            return "user"
+        return "synapse" if self.attrs.get("method") else "user"
+
+    @property
+    def basis(self) -> str:
+        loc = (self.location or "").lower()
+        if self.by == "user" and not loc:
+            return "user"
+        if loc.startswith("full text"):
+            return "full-text"
+        if loc.startswith(("page", "document", "p.")):
+            return "document"
+        if loc.startswith("title"):
+            return "title"
+        return "abstract"
+
+
+@dataclass
 class Claim:
     text: str
     block_id: str | None
     attrs: dict[str, str]
     source_refs: list[str]
     line: int
+    evidence: list[ClaimEvidence] = field(default_factory=list)
 
 
 @dataclass
@@ -605,6 +689,10 @@ def parse_note(text: str, path: str = "") -> ParsedNote:
             continue
 
         if sec_key == "claims":
+            ev = _EVIDENCE_RE.match(line)
+            if ev and claims:
+                claims[-1].evidence.append(parse_evidence_line(ev, i))
+                continue
             item = _LIST_ITEM_RE.match(line)
             if item and len(item.group(1)) == 0:
                 content = item.group(2)
@@ -942,6 +1030,23 @@ class NoteDocument:
         self.append_to_section("claims", [line])
         return block_id, True
 
+    def ensure_claim_block_id(self, text: str) -> str | None:
+        """The block id of the claim whose text matches, adding one if it has none. None if no claim matches."""
+        norm = normalize_name(re.sub(r"\s+", " ", text).strip())
+        for line_no, content in self._claim_lines():
+            bid_m = _BLOCK_ID_RE.search(content)
+            stripped = _BLOCK_ID_RE.sub("", content)
+            _attrs, stripped = parse_inline_fields(stripped)
+            stripped = _FOOTNOTE_REF_RE.sub("", stripped).strip()
+            if normalize_name(stripped) != norm:
+                continue
+            if bid_m:
+                return bid_m.group(1)
+            block_id = new_block_id("c")
+            self.lines[line_no] = self.lines[line_no].rstrip() + f" ^{block_id}"
+            return block_id
+        return None
+
     def _merge_claim_sources(self, line_no: int, sources: list[str]) -> None:
         line = self.lines[line_no]
         existing = set(_FOOTNOTE_REF_RE.findall(line))
@@ -987,6 +1092,45 @@ class NoteDocument:
             self.lines[line_no] = new_line
             return True
         return False
+
+    def claim_evidence_lines(self, block_id: str) -> list[tuple[int, "ClaimEvidence"]]:
+        """The evidence lines directly under a claim (indented list items with a verdict)."""
+        line_no = self.find_claim_line(block_id)
+        if line_no is None:
+            return []
+        out = []
+        i = line_no + 1
+        while i < len(self.lines):
+            ev = _EVIDENCE_RE.match(self.lines[i])
+            if ev:
+                out.append((i, parse_evidence_line(ev, i)))
+                i += 1
+                continue
+            if re.match(r"^\s{2,}\S", self.lines[i]):  # another continuation line of the claim
+                i += 1
+                continue
+            break
+        return out
+
+    def set_claim_evidence(self, block_id: str, new_lines: list[str]) -> bool:
+        """Replace the evidence lines SYNAPSE wrote under a claim. Lines you wrote yourself are kept as they are."""
+        line_no = self.find_claim_line(block_id)
+        if line_no is None:
+            return False
+        existing = self.claim_evidence_lines(block_id)
+        keep_user = [self.lines[i] for i, ev in existing if ev.by == "user"]
+        managed_idx = [i for i, ev in existing if ev.by != "user"]
+        before = list(self.lines)
+        for i in sorted(managed_idx, reverse=True):
+            del self.lines[i]
+        # Insert after the claim and any continuation lines that remain (user evidence first, then SYNAPSE's).
+        insert_at = line_no + 1
+        while insert_at < len(self.lines) and re.match(r"^\s{2,}\S", self.lines[insert_at]):
+            insert_at += 1
+        user_set = set(keep_user)
+        additions = [ln for ln in new_lines if ln not in user_set]
+        self.lines[insert_at:insert_at] = additions
+        return self.lines != before
 
     def remove_claim(self, block_id: str) -> bool:
         line_no = self.find_claim_line(block_id)

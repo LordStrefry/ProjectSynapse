@@ -63,7 +63,11 @@ REVIEW_ACTIONS = {
     "proposed-relation": {"accept": "Accept the relationship", "reject": "Reject the relationship"},
     "low-confidence-claim": {"accept": "I checked it: mark it verified", "reject": "Dispute it"},
     "possible-duplicate": {"reject": "They are different: keep both"},
+    "contradiction": {"accept": "I checked: the claim stands (verified)", "reject": "Mark the claim disputed"},
+    "unsupported-claim": {"accept": "I checked: it is right (verified)", "reject": "Dispute it"},
+    "weak-support": {"accept": "I checked: it is right (verified)", "reject": "Dispute it"},
 }
+CLAIM_REVIEW_KINDS = {"low-confidence-claim", "contradiction", "unsupported-claim", "weak-support"}
 
 
 class CurationError(ValueError):
@@ -135,7 +139,7 @@ class CurationService:
             raise CurationError(f"“{action}” does not apply to this kind of item; mark it done or dismiss it.")
         elif kind == "proposed-relation":
             result = self._decide_relation(item, data, accepted=action == "accept", note=note)
-        elif kind == "low-confidence-claim":
+        elif kind in CLAIM_REVIEW_KINDS:
             claim_id = f"{data.get('note_id')}#{data.get('block_id')}"
             status = "user-verified" if action == "accept" else "disputed"
             try:
@@ -547,7 +551,7 @@ class CurationService:
         self.app.indexer.index_path(other["path"])
         self.app.indexer.resolve_links()
         self.db.execute("DELETE FROM layout_positions WHERE node_id = ?", (other["id"],))
-        resolved = self.app.review.resolve_by_key_prefix(f"claim:{other['id']}#", "note merged")
+        resolved = self.app.review.resolve_for_claim(other["id"], "", "note merged")
         resolved += self.app.review.resolve_by_key_prefix(f"rel:{other['id']}:", "note merged")
         resolved += self.db.execute(
             "UPDATE review_items SET status = 'resolved', resolution = 'merged', resolved = ? WHERE status = 'open' "

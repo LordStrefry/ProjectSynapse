@@ -163,6 +163,17 @@ class ResearchConfig(BaseModel):
     full_text_open_access: bool = True  # fetch open-access full text (Europe PMC) in deep modes
 
 
+class CortexConfig(BaseModel):
+    """Scientific reasoning (CORTEX): how claims are checked and how much work a question gets."""
+    # Check every new AI-written claim against the text of the sources it cites (local text matching, no cost).
+    verify_claims: bool = True
+    # Ask a model to re-read the passages SYNAPSE found: "off", "background" (research tasks only) or "always"
+    # (also while you wait for an answer). It never adds cost in zero-cost mode: the router enforces that.
+    model_verification: Literal["off", "background", "always"] = "background"
+    # How much of the research workflow a question gets: "auto" picks by the question and the available model.
+    reasoning: Literal["auto", "quick", "standard", "deep"] = "auto"
+
+
 class VoiceConfig(BaseModel):
     enabled: bool = True
     stt: Literal["auto", "whisper", "browser", "off"] = "auto"
@@ -208,6 +219,7 @@ class SynapseConfig(BaseModel):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    cortex: CortexConfig = Field(default_factory=CortexConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)

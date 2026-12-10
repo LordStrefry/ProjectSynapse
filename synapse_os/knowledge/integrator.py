@@ -5,8 +5,10 @@ Rules enforced here (in code, not prompts):
 * **One note per thing.** Sources are deduplicated by DOI / PMID / PMCID / arXiv / NCT / URL;
   concepts by title, alias and stemmed-name equivalence ("Antibodies" == "Antibody").
 * **Provenance on everything.** Claims carry footnotes to source notes, the producing provider
-  (``by::``), the design of the cited evidence and a relevance ("support") check.
-* **AI output is never "verified".** Model-written claims are stored as ``ai-generated``. Causal,
+  (``by::``), the design of the cited evidence and, under each claim, the verdict of each cited source
+  with the passage it rests on (CORTEX claim verification).
+* **AI output is never "verified" because a model wrote it.** Model-written claims are stored as
+  ``ai-generated``; one becomes ``source-supported`` only when the text of a cited source states it. Causal,
   mechanistic and associative relationships proposed by a model stay ``proposed`` (with their
   sources) until the user accepts them in the review queue.
 * **Human text is preserved.** Notes are only edited through :meth:`NoteService.patch`, which never
@@ -25,7 +27,7 @@ from ..schema import EVIDENCE_LEVELS, relation_info
 from ..util import iso, light_stem, normalize_name, today_str, tokenize, truncate
 from ..vault.markdown import NoteDocument, embeddable_markdown, wikilink
 from .classifier import classify, valid_domain
-from .extract import ClaimSpec, ConceptSpec, RelationSpec, support_score
+from .extract import ClaimSpec, ConceptSpec, RelationSpec
 
 log = logging.getLogger(__name__)
 
@@ -235,41 +237,70 @@ class KnowledgeIntegrator:
     # ------------------------------------------------------------------ claims & relations
     def add_claims(self, note_id: str, claims: list[ClaimSpec], *, sources_by_n: dict[int, dict], by: str,
                    origin_link: str | None) -> dict:
-        """Append claims (deduplicated) with footnotes to their source notes. Returns a report."""
+        """Append claims (deduplicated) with footnotes to their source notes. Returns a report.
+
+        Each new claim is checked against the text of the sources it cites (CORTEX claim verification): the verdict
+        and the supporting passage are written under the claim, and the claim becomes ``source-supported`` only
+        when a cited source's text states it. Otherwise it stays ``ai-generated``.
+        """
         report = {"added": [], "existing": [], "review": []}
         if not claims:
             return report
+        cortex = self.app.config.cortex
+        privacy = self.notes.get_row(note_id)["privacy"] or "personal"
+        checks: dict[int, dict] = {}
+        if cortex.verify_claims:
+            for i, spec in enumerate(claims):
+                cited = [sources_by_n[n] for n in spec.sources if n in sources_by_n]
+                if not cited:
+                    continue
+                try:
+                    checks[i] = self.app.claims.check_new_claim(spec.text, cited, privacy=privacy,
+                                                                use_model=cortex.model_verification == "always")
+                except Exception:  # noqa: BLE001 - a failed check must not lose the answer; the claim stays unchecked
+                    log.exception("claim check failed; the claim is saved as ai-generated")
 
         def mutate(doc: NoteDocument):
+            from ..cortex.service import evidence_lines, next_status
+
             # patch() may call this again after a concurrent edit: start from a clean report each time.
             for key in report:
                 report[key] = []
             before = list(doc.lines)
             changed = False
-            for spec in claims:
+            for i, spec in enumerate(claims):
                 cited = [sources_by_n[n] for n in spec.sources if n in sources_by_n]
                 src_ids = [c["note_id"] for c in cited if c.get("note_id")]
-                support = support_score(spec.text, [f"{c.get('title', '')} {c.get('abstract') or ''}" for c in cited]) if cited else None
                 designs = [c.get("design") for c in cited if c.get("design")]
                 best = max(designs, key=lambda d: EVIDENCE_LEVELS[d].rank if d in EVIDENCE_LEVELS else 0) if designs else None
-                extra = {"epistemic": spec.epistemic}
-                if support is not None:
-                    extra["support"] = ("strong" if support >= 0.6 else "partial" if support >= 0.35 else "weak") + f" {support:.2f}"
-                block_id, created = doc.add_claim(spec.text, sources=src_ids, status="ai-generated", evidence=best,
+                check = checks.get(i)
+                status = "ai-generated"
+                extra: dict = {"epistemic": spec.epistemic}
+                if check:
+                    status = next_status("ai-generated", check["aggregate"], by=by) or "ai-generated"
+                    level = (check["certainty"] or {}).get("level")
+                    if level and level != "not-rated":
+                        extra["certainty"] = level
+                block_id, created = doc.add_claim(spec.text, sources=src_ids, status=status, evidence=best,
                                                   confidence=spec.confidence, by=by, extra=extra)
                 for c in cited:
                     if c.get("note_id"):
                         changed |= doc.ensure_footnote(c["note_id"], wikilink(c.get("note_path") or c["note_title"], c["note_title"]))
-                entry = {"block_id": block_id, "text": spec.text, "sources": src_ids, "support": support,
-                         "confidence": spec.confidence}
+                if check and created:
+                    doc.set_claim_evidence(block_id, evidence_lines(check["records"]))
+                verdict = check["aggregate"]["verdict"] if check else None
+                entry = {"block_id": block_id, "text": spec.text, "sources": src_ids, "verdict": verdict,
+                         "status": status if created else None, "confidence": spec.confidence,
+                         "records": [r.as_dict() for r in check["records"]] if check else []}
                 (report["added"] if created else report["existing"]).append(entry)
                 changed |= created
-                low = (spec.confidence is not None and spec.confidence < 0.6) or (support is not None and support < 0.35)
-                if created and low:
+                if created and spec.confidence is not None and spec.confidence < 0.6 and status != "source-supported":
                     report["review"].append(entry)
             if report["added"]:
+                checked = sum(1 for e in report["added"] if e["verdict"])
                 doc.add_history(f"Added {len(report['added'])} AI-generated claim(s)"
-                                + (f" from {origin_link}" if origin_link else "") + f" (by {by})")
+                                + (f" from {origin_link}" if origin_link else "") + f" (by {by})"
+                                + (f"; {checked} checked against their sources" if checked else ""))
             return changed or doc.lines != before
 
         result = self.notes.patch(note_id, mutate)
@@ -277,10 +308,21 @@ class KnowledgeIntegrator:
         for entry in report["review"]:
             self.app.review.add(
                 "low-confidence-claim", truncate(entry["text"], 120),
-                "AI-generated claim with low confidence or weak overlap with its cited sources.",
+                "AI-generated claim with low confidence that its cited sources do not clearly support.",
                 dedupe_key=f"claim:{result.id}#{entry['block_id']}",
                 data={"note_id": result.id, "note_title": row["title"], "block_id": entry["block_id"],
-                      "support": entry["support"], "confidence": entry["confidence"]})
+                      "verdict": entry["verdict"], "confidence": entry["confidence"]})
+        for entry in report["added"]:
+            if entry["verdict"]:
+                self.app.claims.flag_claim(row, entry["block_id"], entry["text"], entry["verdict"], entry["records"],
+                                           status=entry["status"])
+        # Claims that already existed and gained a source are re-checked against all of their sources.
+        merged = [e["block_id"] for e in report["existing"] if e["sources"]]
+        if merged and cortex.verify_claims:
+            try:
+                self.app.claims.verify_note(result.id, block_ids=merged, use_model=False)
+            except Exception:  # noqa: BLE001
+                log.exception("re-checking existing claims failed")
         return report
 
     def add_relation(self, src_note_id: str, spec: RelationSpec, *, target_title: str, sources_by_n: dict[int, dict],
