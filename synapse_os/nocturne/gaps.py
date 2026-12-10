@@ -23,6 +23,8 @@ GAP_KINDS = {
     "open-question": "The literature says this is not yet known",
 }
 GAP_STATUSES = ("open", "queued", "investigating", "resolved", "dismissed")
+# A subject without a note that comes up in this many questions is flagged as missing foundational knowledge.
+FOUNDATION_MENTIONS = 3
 SHORT_LABELS = {"vault-gap": "no note on it yet", "literature-gap": "the sources read do not cover it well",
                 "open-question": "a source says it is not yet known"}
 # Words that make a phrase about the conversation or about teaching, not about a subject.
@@ -84,6 +86,8 @@ class GapService:
             new_relevance = min(1.0, max(row["relevance"], relevance) + 0.05)
             self.db.execute("UPDATE knowledge_gaps SET mentions = ?, relevance = ?, evidence = ?, updated = ? "
                             "WHERE id = ?", (mentions, new_relevance, dumps(items), now, row["id"]))
+            if kind == "vault-gap" and mentions >= FOUNDATION_MENTIONS and row["status"] == "open":
+                self._flag_foundation(row["id"], topic, mentions)
             return self.get(row["id"]), False
         gap_id = new_id("gap", 10)
         self.db.execute(
@@ -95,6 +99,19 @@ class GapService:
         if events is not None:
             events.publish("gap.added", {"id": gap_id, "kind": kind, "topic": topic})
         return self.get(gap_id), True
+
+    def _flag_foundation(self, gap_id: str, topic: str, mentions: int) -> None:
+        """A subject that keeps coming up without a note is missing foundational knowledge: worth a review item."""
+        self.app.review.add("missing-foundation", f"Missing foundation: {truncate(topic, 120)}",
+                            f"This came up in {mentions} questions and SYNAPSE has no note on it yet. Researching it "
+                            "would give later answers a foundation.",
+                            dedupe_key=f"foundation:{gap_id}", data={"gap_id": gap_id, "topic": topic},
+                            origin="gaps")
+
+    def find(self, kind: str, topic: str) -> dict | None:
+        row = self.db.one("SELECT id FROM knowledge_gaps WHERE key = ?",
+                          (self.key(kind, truncate(re.sub(r"\s+", " ", topic).strip(), 300)),))
+        return self.get(row["id"]) if row else None
 
     def get(self, gap_id: str) -> dict | None:
         row = self.db.one("SELECT * FROM knowledge_gaps WHERE id = ?", (gap_id,))

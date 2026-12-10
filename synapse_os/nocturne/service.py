@@ -178,6 +178,19 @@ class Nocturne:
         self._wake.set()
         return task, "queued"
 
+    def research_gap(self, gap_id: str, *, origin: str = "user") -> dict:
+        """Queue research on a knowledge gap. You asked for it, so it needs no further approval."""
+        gap = self.gaps.get(gap_id)
+        if gap is None:
+            raise LookupError(gap_id)
+        request = gap["topic"] if gap["kind"] in ("open-question", "literature-gap") else f"What is {gap['topic']}?"
+        kind = "gaps" if gap["kind"] == "open-question" else "question"
+        out = self.submit(request, kind=kind, origin=origin, origin_ref=gap_id,
+                          queue="background" if kind == "question" else None)
+        self.gaps.set_status(gap_id, "queued", task_id=out["task"]["id"])
+        self.app.review.resolve_by_key_prefix(f"foundation:{gap_id}", "research queued")
+        return out
+
     def _ask_approval(self, task: dict) -> None:
         self.app.review.add("approval-required", f"Research: {truncate(task['title'], 140)}",
                             task["approval_reason"] or "SYNAPSE would like to research this.",

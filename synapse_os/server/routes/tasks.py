@@ -133,18 +133,11 @@ def update_gap(gap_id: str, body: GapBody, app=Depends(core), dev: Device = Depe
 @router.post("/gaps/{gap_id}/research")
 def research_gap(gap_id: str, app=Depends(core), dev: Device = Depends(require("ask"))):
     """Queue research on a gap (you asked for it, so it needs no further approval)."""
-    svc = app.nocturne
-    gap = svc.gaps.get(gap_id)
-    if gap is None:
-        raise HTTPException(404, "No such gap")
-    request = gap["topic"] if gap["kind"] == "open-question" else (
-        gap["topic"] if gap["kind"] == "literature-gap" else f"What is {gap['topic']}?")
-    kind = "gaps" if gap["kind"] == "open-question" else "question"
     try:
-        out = svc.submit(request, kind=kind, origin="user", origin_ref=gap_id,
-                         queue="background" if kind == "question" else None)
+        out = app.nocturne.research_gap(gap_id)
+    except LookupError as exc:
+        raise HTTPException(404, "No such gap") from exc
     except TaskError as exc:
         raise HTTPException(400, str(exc)) from exc
-    svc.gaps.set_status(gap_id, "queued", task_id=out["task"]["id"])
     app.sentinel.audit(dev.id, "task-submitted", out["task"]["id"], f"from gap {gap_id}")
     return {**out, "task": _public(out["task"])}

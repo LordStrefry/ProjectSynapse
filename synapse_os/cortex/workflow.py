@@ -673,8 +673,12 @@ class Investigation:
             return []
         note = (self.answer_state.get("knowledge") or {}).get("conversation_note") or {}
         out = []
+        gaps = self.app.nocturne.gaps
         for topic in (self.state.get("prerequisites") or {}).get("missing") or []:
-            gap, created = self.app.nocturne.gaps.record(
+            seen = gaps.find("vault-gap", topic)
+            if seen is not None and seen["updated"] >= self.state["started"]:
+                continue  # already counted for this question (the answer's follow-ups named it too)
+            gap, created = gaps.record(
                 "vault-gap", topic, detail=f"Needed to understand: {truncate(self.state['question'], 200)}",
                 domain=(self.frame.domains or [None])[0], relevance=0.3, origin_note=note.get("id"),
                 origin_task=task_id or self.task_id)
