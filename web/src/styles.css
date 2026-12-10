@@ -718,3 +718,7 @@ a.list-row:hover { background: rgba(148, 180, 220, 0.06); text-decoration: none;
 .remote-access details { margin: 8px 0; }
 .remote-access .list.compact li { padding: 4px 0; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+
+.book-passages details { margin-block: .6rem; }
+.book-passages summary { cursor: pointer; }
+.book-passages blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }

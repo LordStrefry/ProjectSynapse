@@ -24,6 +24,7 @@ LEVELS = ("beginner", "undergraduate", "graduate", "professional", "specialist")
 class AskBody(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, max_length=40)
+    book_id: str | None = Field(default=None, pattern=r"^lib_[a-z0-9]+$", max_length=40)
     agent: str = "core"
     mode: str | None = None
     private: bool = False
@@ -72,8 +73,9 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
         try:
             return await asyncio.to_thread(answer)
         except LookupError as exc:
-            raise HTTPException(404, "That conversation no longer exists (private conversations end after 12 hours "
-                                     "or when SYNAPSE restarts).") from exc
+            detail = "The selected book is no longer available." if body.book_id else (
+                "That conversation no longer exists (private conversations end after 12 hours or when SYNAPSE restarts).")
+            raise HTTPException(404, detail) from exc
 
     events: queue.Queue = queue.Queue()
 
@@ -82,8 +84,9 @@ async def ask(body: AskBody, app=Depends(core), dev: Device = Depends(require("a
             with app.nocturne.interactive():  # background research gives way until this is answered
                 app.cortex.ask(body.question, on_event=lambda kind, data: events.put((kind, data)), **options)
         except LookupError:
-            events.put(("error", {"error": "That conversation no longer exists (private conversations end after 12 "
-                                           "hours or when SYNAPSE restarts).", "type": "not_found"}))
+            detail = "The selected book is no longer available." if body.book_id else (
+                "That conversation no longer exists (private conversations end after 12 hours or when SYNAPSE restarts).")
+            events.put(("error", {"error": detail, "type": "not_found"}))
         except ValueError as exc:
             events.put(("error", {"error": str(exc), "type": "invalid"}))
         except Exception as exc:  # noqa: BLE001 - reported to the interface

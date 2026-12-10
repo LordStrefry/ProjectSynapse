@@ -7,6 +7,7 @@ let source: EventSource | null = null;
 const KINDS = [
   "note.added", "note.updated", "note.removed", "index", "review.added", "review.resolved", "job.updated", "discoveries.updated",
   "ingest.done", "offline.updated", "backup.created", "backup.restored",
+  "library.progress", "library.done", "library.removed",
 ];
 
 /** One shared connection to /api/events (server push of vault and job changes) for the whole interface. */

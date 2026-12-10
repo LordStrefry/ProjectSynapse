@@ -368,6 +368,44 @@ async function main() {
     return noteId;
   });
 
+  await check("import a book from the CLI and open a selected page citation in Ask", async () => {
+    const pdf = path.join(TMP, "smoke-book.pdf");
+    const make = spawnSync(PYTHON, ["-c", [
+      "import sys",
+      "from tests.books import make_pdf",
+      "make_pdf(sys.argv[1], pages=45, title='Smoke Test Book')",
+    ].join("\n"), pdf], { cwd: ROOT, encoding: "utf8" });
+    if (make.status !== 0) throw new Error(`could not generate the synthetic PDF: ${make.stderr}`);
+    const imported = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "library", "import", pdf, "--json"], {
+      cwd: ROOT, encoding: "utf8",
+    });
+    if (imported.status !== 0) throw new Error(`could not queue the book: ${imported.stderr}`);
+    const id = JSON.parse(imported.stdout).doc.id;
+    await page.getByRole("link", { name: "Ask SYNAPSE", exact: true }).click();
+    const evidence = page.getByRole("combobox", { name: "Evidence", exact: true });
+    if (!(await evidence.isVisible())) {
+      await page.getByRole("button", { name: "Question options" }).click();
+    }
+    await evidence.locator(`option[value="${id}"]`).waitFor({ state: "attached", timeout: 30000 });
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const status = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "library", "status", id, "--json"], {
+        cwd: ROOT, encoding: "utf8",
+      });
+      if (status.status !== 0) throw new Error(`could not read book status: ${status.stderr}`);
+      if (JSON.parse(status.stdout).pages_read >= 43) break;
+      if (Date.now() >= deadline) throw new Error("the target page was not indexed");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    await evidence.selectOption({ value: id });
+    await page.getByRole("textbox", { name: "Your question", exact: true }).fill("zeta0042");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator(".answer a[data-cite='N1']").click({ timeout: 15000 });
+    const open = page.locator(".book-passages details[open]");
+    await open.getByText("p. 39 (PDF page 43)", { exact: false }).waitFor();
+    await open.getByText("This page discusses topic0 and the token zeta0042.", { exact: false }).waitFor();
+  });
+
   await check("no page errors, console errors or server errors", async () => {
     if (problems.length) throw new Error(`${problems.length}: ${problems.slice(0, 3).join(" | ")}`);
   });

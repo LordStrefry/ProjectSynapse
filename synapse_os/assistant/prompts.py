@@ -22,14 +22,21 @@ LEVELS = {
 }
 
 
-def system_prompt(agent: Agent, mode: ResearchMode, level: str, *, has_sources: bool, has_notes: bool) -> str:
+def system_prompt(agent: Agent, mode: ResearchMode, level: str, *, has_sources: bool, has_notes: bool,
+                  book_only: bool = False) -> str:
     lines = [
         f"You are {agent.name}, {agent.role}, part of SYNAPSE: the user's personal, local-first knowledge system.",
         agent.persona,
         "",
         "Rules for every answer:",
     ]
-    if has_sources or has_notes:
+    if book_only:
+        lines += [
+            "- Use only the supplied passages from the selected book, and say what the passages leave unanswered.",
+            "- Cite each factual claim with a supplied passage marker such as [N1]. Each marker identifies one page.",
+            "- Leave page numbers to SYNAPSE. Do not add page numbers, outside knowledge, or invented references.",
+        ]
+    elif has_sources or has_notes:
         lines.append("- Ground the answer in the material provided. Cite retrieved SOURCES as [1], [2] and the user's "
                      "NOTES as [N1], [N2], placed right after the statement they support. Cite only numbers that are "
                      "listed. Never invent sources, authors, DOIs, URLs, statistics, effect sizes or quotations.")
@@ -68,6 +75,8 @@ def notes_block(items: list[dict], max_chars: int) -> str:
         if item.get("status"):
             tags.append(item["status"])
         header = f"[N{item['n']}] {item['title']} ({', '.join(tags)})"
+        if page := item.get("book_passage"):
+            header += " · " + page["page_name"]
         body = item["text"]
         chunk = wrap_untrusted(f"{header}\n{body}", f"user note {item['n']}")
         if used + len(chunk) > max_chars and parts:

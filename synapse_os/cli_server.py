@@ -253,9 +253,17 @@ def cmd_ask(args) -> int:
         elif kind == "warning":
             print(f"  [warning] {data['text']}", file=sys.stderr)
 
-    result = app.cortex.ask(question, on_event=on_event, agent=args.agent, mode=args.mode, private=args.private,
-                            research=False if args.no_research else (True if args.research else None),
-                            remember=not args.no_save, conversation_id=args.conversation, reasoning=args.reasoning)
+    try:
+        result = app.cortex.ask(question, on_event=on_event, agent=args.agent, mode=args.mode, private=args.private,
+                                research=False if args.no_research else (True if args.research else None),
+                                remember=not args.no_save, conversation_id=args.conversation, reasoning=args.reasoning,
+                                book_id=args.book)
+    except LookupError:
+        if not args.book:
+            raise
+        print(f"The selected book is unavailable: {args.book}", file=sys.stderr)
+        app.shutdown()
+        return 1
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     else:
@@ -263,6 +271,9 @@ def cmd_ask(args) -> int:
         prov = result["provider"]
         print(f"-- answered by {prov['provider_label']}{' (' + prov['model'] + ')' if prov.get('model') else ''}; "
               f"conversation {result['conversation']['id']}")
+        for passage in result.get("book_passages", []):
+            section = f" · {passage['section']}" if passage["section"] else ""
+            print(f"   [N{passage['n']}] {passage['title']} · {passage['page_name']}{section}")
         for s in result["sources"]:
             ident = s.get("doi") or s.get("pmid") or s.get("url") or ""
             print(f"   [{s['n']}] {s['title']} ({s.get('year') or 'n.d.'}) {ident}")
@@ -354,6 +365,7 @@ def register(sub) -> None:
     p.add_argument("--no-research", action="store_true")
     p.add_argument("--no-save", action="store_true", help="do not write anything to the vault")
     p.add_argument("--conversation", help="continue a conversation by id")
+    p.add_argument("--book", help="use only this imported book ID, in a private local session")
     p.add_argument("--reasoning", choices=["auto", "quick", "standard", "deep"],
                    help="how much of the CORTEX investigation to run (default: the cortex.reasoning setting)")
     p.add_argument("--json", action="store_true")

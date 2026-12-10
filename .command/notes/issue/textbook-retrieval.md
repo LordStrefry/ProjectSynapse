@@ -24,3 +24,9 @@ are incomplete. The observed defect is searchable content loss through the ordin
 - Show extraction limits and failed pages, and run resource tests before promising 2 GB support.
 
 See [retrieval evidence](../research/textbook-evidence.md) and [roadmap](../task/v0-2-roadmap.md).
+
+## Initial integration
+
+The separate [textbook implementation](../session/textbook-citations.md) ships CLI intake and exact
+passage inspection on its development branch. The ordinary path and remaining release gates above
+still apply.
