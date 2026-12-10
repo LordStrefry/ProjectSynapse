@@ -358,6 +358,8 @@ class MemoryService:
         if n:
             removed.append(f"{n} review item(s)")
         self.db.execute("DELETE FROM layout_positions WHERE node_id = ?", (row["id"],))
+        for message in self.app.ingest.forget_files(row["id"], permanent=permanent):
+            removed.append(message)
         notes = []
         if permanent:
             self.app.fs.purge_history_for(row["path"])

@@ -99,6 +99,12 @@ class Synapse:
         return SearchService(self.db, self.config)
 
     @cached_property
+    def ingest(self):
+        from .ingest import IngestService
+
+        return IngestService(self)
+
+    @cached_property
     def jobs(self):
         from .jobs import JobManager
 

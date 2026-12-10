@@ -68,6 +68,34 @@ class ConversationService:
             (cid, title, now, now, agent, mode, project_id))
         return self.get(cid)
 
+    def import_conversation(self, *, title: str, messages: list[dict], created: str | None, origin: str,
+                            project_id: str | None = None) -> str:
+        """Store a conversation exported from another assistant, keeping its original timestamps.
+
+        ``messages`` are ``{"role", "text", "created"}`` dicts. Imported conversations are episodic memory
+        only: nothing in them is treated as evidence (they are AI output from elsewhere).
+        """
+        cid = new_id("cnv")
+        start = created or iso()
+        last = start
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO conversations(id, title, created, updated, agent, mode, private, project_id) "
+                "VALUES(?,?,?,?,?,?,0,?)", (cid, truncate(title or "Imported conversation", 120), start, start,
+                                            "imported", "imported", project_id))
+            for msg in messages:
+                ts = msg.get("created") or last
+                last = max(last, ts)
+                mid = new_id("msg", 12)
+                self.db.execute(
+                    "INSERT INTO messages(id, conversation_id, role, content, created, agent, provider, model, meta) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)", (mid, cid, msg["role"], msg["text"], ts, None, origin, None,
+                                                  dumps({"imported": origin})))
+                self.db.execute("INSERT INTO messages_fts(message_id, conversation_id, content) VALUES(?,?,?)",
+                                (mid, cid, msg["text"]))
+            self.db.execute("UPDATE conversations SET updated = ? WHERE id = ?", (last, cid))
+        return cid
+
     def _expire(self) -> None:
         cutoff = time.monotonic() - PRIVATE_TTL_SECONDS
         for cid in [k for k, v in self._private.items() if v.touched < cutoff]:

@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import __version__
 from ..assistant.conversations import ConversationNotFound
+from ..ingest import IngestError
 from ..vault.fs import ConflictError, VaultPathError
 from ..vault.notes import NoteNotFound
 from .auth import DeviceAuth
@@ -59,6 +60,10 @@ def create_app(core, *, static_dir: Path | None = None) -> FastAPI:
     async def conflict(_request: Request, exc: ConflictError):
         return JSONResponse({"error": "The file changed while SYNAPSE was writing it; nothing was overwritten. "
                                       "Reload and try again."}, status_code=409)
+
+    @api.exception_handler(IngestError)
+    async def ingest_error(_request: Request, exc: IngestError):
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
     @api.exception_handler(VaultPathError)
     async def bad_path(_request: Request, exc: VaultPathError):

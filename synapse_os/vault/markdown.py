@@ -338,6 +338,34 @@ def embeddable_markdown(text: str, *, min_heading: int = 4) -> str:
     return "\n".join(out).strip("\n")
 
 
+def untrusted_markdown(text: str, *, min_heading: int = 4) -> str:
+    """Like :func:`embeddable_markdown`, for text from outside (documents, web pages, imports).
+
+    Additionally neutralises things that would act when the note is merely *viewed* in Obsidian or
+    change the knowledge graph: raw HTML (iframes, images loading remote URLs), image embeds and
+    wikilinks are escaped so they display as text.
+    """
+    safe = embeddable_markdown(text, min_heading=min_heading)
+    out = []
+    fence = None
+    for line in safe.split("\n"):
+        fm = _FENCE_RE.match(line)
+        if fence:
+            out.append(line)
+            if fm and fm.group(1) == fence:
+                fence = None
+            continue
+        if fm:
+            fence = fm.group(1)
+            out.append(line)
+            continue
+        parts = line.split("`")
+        for j in range(0, len(parts), 2):
+            parts[j] = (parts[j].replace("<", "&lt;").replace("[[", "\\[\\[").replace("![", "!\\["))
+        out.append("`".join(parts))
+    return "\n".join(out)
+
+
 # ============================================================================ parsed structures
 
 @dataclass

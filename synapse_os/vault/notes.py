@@ -105,9 +105,10 @@ class NoteService:
                summary_label: str = "Summary") -> NoteRef:
         note_id = (frontmatter or {}).get("id") or self._unique_id(note_type)
         now = iso()
-        folder = folder or TYPE_FOLDERS.get(note_type, "01 - Knowledge")
-        if note_type == "conversation":
-            folder = f"{folder}/{utcnow().strftime('%Y')}"
+        if folder is None:
+            folder = TYPE_FOLDERS.get(note_type, "01 - Knowledge")
+            if note_type == "conversation":
+                folder = f"{folder}/{utcnow().strftime('%Y')}"
         fm: dict[str, Any] = {"id": note_id, "type": note_type, "title": title}
         extra = dict(frontmatter or {})
         extra.pop("id", None)

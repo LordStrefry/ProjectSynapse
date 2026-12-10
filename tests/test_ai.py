@@ -192,15 +192,49 @@ def test_extract_json_tolerates_chatter():
     assert extract_json("no json") is None
 
 
-@pytest.mark.parametrize("text,kind", [("SSN 123-45-6789", "us-ssn"), ("card 4111 1111 1111 1111", "payment-card-number"),
-                                       ("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "api-key")])
+@pytest.mark.parametrize("text,kind", [
+    ("SSN 123-45-6789", "us-ssn"),
+    ("card 4111 1111 1111 1111", "payment-card-number"),
+    ("pay with 4111111111111111 today", "payment-card-number"),        # ungrouped, with payment context
+    ("Amex 3782 822463 10005", "payment-card-number"),
+    ("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "api-key"),
+    ("Patient MRN: 12345678 has dengue", "medical-record-number"),
+    ("patient identifier A12345", "medical-record-number"),
+])
 def test_sensitive_scanner(text, kind):
     assert kind in {f.kind for f in scan_sensitive(text)}
 
 
-def test_sensitive_scanner_ignores_ordinary_science():
-    text = "The 2019 cohort (n = 1,234) had OR 2.3 (95% CI 1.1-4.8); see doi:10.1016/j.cell.2020.01.001."
-    assert not [f for f in scan_sensitive(text) if f.severity == "block"]
+@pytest.mark.parametrize("text", [
+    "The 2019 cohort (n = 1,234) had OR 2.3 (95% CI 1.1-4.8); see doi:10.1016/j.cell.2020.01.001.",
+    "We conducted a medical record review of 412 admissions.",            # no identifier after the phrase
+    "Data came from medical record abstraction by two nurses.",
+    "The insurance policy number changes yearly.",
+    "Census tract GEOID 360610001001 and 090091401001 were merged.",      # long IDs without payment context
+    "Seasons 2016 2017 2018 2019 were pooled.",                           # rows of years
+    "ORCID 0000-0002-1825-0097; ISBN 978-3-16-148410-0.",
+    "Row 4532 0151 1283 0367 shows counts by week.",                      # card-shaped but fails the Luhn check
+])
+def test_sensitive_scanner_ignores_ordinary_science(text):
+    assert not [f for f in scan_sensitive(text) if f.severity == "block"], text
+
+
+def test_sensitive_scanner_has_no_false_positives_on_numeric_tables():
+    import random
+    rng = random.Random(7)
+    rows = [" ".join(str(rng.randint(0, 99999)) for _ in range(rng.randint(3, 9))) for _ in range(3000)]
+    rows += [" ".join(f"{rng.uniform(0, 100):.2f}" for _ in range(8)) for _ in range(1000)]
+    flagged = [r for r in rows if any(f.severity == "block" for f in scan_sensitive(r))]
+    assert flagged == []
+
+
+def test_redaction_replaces_only_blocking_identifiers():
+    from synapse_os.sentinel import redact_sensitive
+
+    text = "Patient MRN: 12345678, SSN 123-45-6789. Cohort of 1,204 adults, OR 2.31 (95% CI 1.42-3.76)."
+    clean, count = redact_sensitive(text)
+    assert count == 2 and "12345678" not in clean and "123-45-6789" not in clean
+    assert "1,204 adults, OR 2.31 (95% CI 1.42-3.76)" in clean and "[redacted" in clean
 
 
 def test_injection_detection_and_wrapping():

@@ -59,15 +59,25 @@ def _luhn_ok(digits: str) -> bool:
 _SENSITIVE = [
     ("us-ssn", "block", re.compile(r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b")),
     ("medical-record-number", "block",
-     re.compile(r"\b(?:MRN|medical\s+record(?:\s+(?:number|no\.?|#))?|patient\s+(?:id|identifier))\s*[:#]?\s*[A-Z0-9][A-Z0-9\-]{4,}", re.I)),
+     # The identifier must contain a digit: "medical record review" or "patient identifiers were removed" are not IDs.
+     re.compile(r"\b(?:MRN|medical\s+record(?:\s+(?:number|no\.?|#))?|patient\s+(?:id|identifier))\s*[:#]?\s*"
+                r"(?=[A-Z0-9\-]*\d)[A-Z0-9][A-Z0-9\-]{4,}", re.I)),
     ("date-of-birth", "block", re.compile(r"\b(?:DOB|date\s+of\s+birth)\s*[:#]?\s*\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}", re.I)),
-    ("health-plan-id", "block", re.compile(r"\b(?:member|subscriber|policy|medicaid|medicare)\s*(?:id|number|no\.?)\s*[:#]?\s*[A-Z0-9]{6,}", re.I)),
+    ("health-plan-id", "block", re.compile(r"\b(?:member|subscriber|policy|medicaid|medicare)\s*(?:id|number|no\.?)\s*[:#]?\s*"
+                                           r"(?=[A-Z0-9]*\d)[A-Z0-9]{6,}", re.I)),
     ("api-key", "block", re.compile(r"\b(?:sk-ant-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|xox[abprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{35})\b")),
     ("private-key", "block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
     ("phone-number", "warn", re.compile(r"(?<!\d)(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}(?!\d)")),
     ("email-address", "warn", re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")),
 ]
-_CARD = re.compile(r"\b(?:\d[ \-]?){13,19}\b")
+# Card numbers as people write them: in 4-digit groups, Amex 4-6-5, or 13-19 contiguous digits, with a card
+# network prefix (2-6). Not part of a longer run of numbers (a table row) and not a row of years. Ungrouped digit
+# strings also need a payment word nearby: long numeric IDs (census GEOIDs, accession numbers) are common in
+# research documents and pass the Luhn check one time in ten.
+_CARD = re.compile(
+    r"(?<!\d[ \-])(?<![\d\-])"
+    r"(?:[2-6]\d{3}(?:[ \-]\d{4}){3}(?:[ \-]\d{1,3})?|3[47]\d{2}[ \-]\d{6}[ \-]\d{5}|[2-6]\d{12,18})"
+    r"(?![ \-]?\d)")
 
 
 def _mask(text: str) -> str:
@@ -83,10 +93,53 @@ def scan_sensitive(text: str) -> list[Finding]:
             if len(findings) > 50:
                 return findings
     for m in _CARD.finditer(text or ""):
-        digits = re.sub(r"\D", "", m.group(0))
-        if 13 <= len(digits) <= 19 and _luhn_ok(digits) and len(set(digits)) > 1:
-            findings.append(Finding("payment-card-number", "block", _mask(digits)))
+        if _is_card(m, text):
+            findings.append(Finding("payment-card-number", "block", _mask(re.sub(r"\D", "", m.group(0)))))
     return findings
+
+
+_CARD_CONTEXT = re.compile(r"\b(?:card|visa|master\s?card|amex|american\s+express|discover|credit|debit|pay(?:ment|ing)?|"
+                           r"cc|pan|cvv|cvc|expir\w*|exp)\b", re.I)
+
+
+def _is_card(m: re.Match, text: str) -> bool:
+    candidate = m.group(0)
+    digits = re.sub(r"\D", "", candidate)
+    groups = re.split(r"[ \-]", candidate)
+    if len(groups) > 1 and all(len(g) == 4 and 1900 <= int(g) <= 2099 for g in groups):
+        return False  # a row of years
+    if len(groups) == 1 and not _CARD_CONTEXT.search(text[max(0, m.start() - 40):m.end() + 30]):
+        return False
+    return 13 <= len(digits) <= 19 and _luhn_ok(digits) and len(set(digits)) > 1
+
+
+def redact_sensitive(text: str) -> tuple[str, int]:
+    """Replace the identifiers SENTINEL blocks on (not phone numbers or e-mail addresses) with a label.
+
+    Returns (redacted text, number of redactions). Pattern-based: names and other identifiers the patterns do
+    not know remain, which is why redacted documents are still classified ``restricted``.
+    """
+    count = 0
+
+    def label(kind: str):
+        def repl(_m: re.Match) -> str:
+            nonlocal count
+            count += 1
+            return f"[redacted {kind}]"
+        return repl
+
+    for kind, severity, pattern in _SENSITIVE:
+        if severity == "block":
+            text = pattern.sub(label(kind), text or "")
+
+    def card(m: re.Match) -> str:
+        nonlocal count
+        if not _is_card(m, m.string):
+            return m.group(0)
+        count += 1
+        return "[redacted payment-card-number]"
+
+    return _CARD.sub(card, text or ""), count
 
 
 _INJECTION = [

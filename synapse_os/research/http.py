@@ -136,9 +136,9 @@ class PoliteClient:
             "INSERT OR REPLACE INTO http_cache(key, url, status, headers, body, fetched, expires) VALUES(?,?,?,?,?,?,?)",
             (key, resp.url, resp.status, json.dumps(resp.headers), resp.body, iso(), expires))
 
-    def _client(self) -> httpx.Client:
+    def _client(self, follow_redirects: bool = True) -> httpx.Client:
         return httpx.Client(timeout=httpx.Timeout(self.config.research.timeout_seconds, connect=10.0),
-                            follow_redirects=True, headers={"User-Agent": self.user_agent},
+                            follow_redirects=follow_redirects, headers={"User-Agent": self.user_agent},
                             transport=self.transport)
 
     # ------------------------------------------------------------------ robots.txt
@@ -171,7 +171,10 @@ class PoliteClient:
     # ------------------------------------------------------------------ requests
     def get(self, url: str, *, params: dict | None = None, headers: dict | None = None, purpose: str = "research",
             summary: str = "", ttl_hours: float | None = None, check_robots: bool = False,
-            interval: float | None = None, retries: int = 1, secret_params: tuple[str, ...] = ()) -> Response:
+            interval: float | None = None, retries: int = 1, secret_params: tuple[str, ...] = (),
+            follow_redirects: bool = True) -> Response:
+        """GET with politeness, logging and caching. With ``follow_redirects=False`` a 3xx response is returned
+        as is, so callers fetching user-supplied URLs can vet each hop before following it."""
         full = url + ("?" + urlencode(params, doseq=True) if params else "")
         private = PRIVATE_SCOPE.get()
         logged_url = full
@@ -198,7 +201,7 @@ class PoliteClient:
                 self.sentinel.log_transmission(channel="research", destination=host, purpose=purpose,
                                                summary=summary or logged_url[:200], bytes_out=len(logged_url))
                 try:
-                    with self._client() as client:
+                    with self._client(follow_redirects) as client:
                         with client.stream("GET", full, headers=headers or {}) as resp:
                             chunks, size = [], 0
                             for chunk in resp.iter_bytes():

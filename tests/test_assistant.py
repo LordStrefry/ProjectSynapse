@@ -76,7 +76,6 @@ def test_full_pipeline_with_local_model(app, research, ollama):
     seed_fc_note(app)
     events = []
     res = app.assistant.ask(QUESTION, on_event=lambda kind, data: events.append(kind))
-    steps = {s["key"]: s for s in res["steps"]}
     assert all(s["status"] in ("done", "skipped") for s in res["steps"]), res["steps"]
     assert res["provider"]["provider"] == "ollama"
     assert {"step", "token", "research", "done"} <= set(events)

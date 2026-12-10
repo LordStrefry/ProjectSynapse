@@ -240,7 +240,7 @@ def test_cost_relevant_settings_need_confirmation(api, app):
 
 
 def test_memory_and_review_api(api):
-    admin = pair(api)
+    pair(api)  # a full-scope device exists; the phone below is paired with the default, narrower scopes
     phone_code = api.app.state.auth.create_pairing_code()
     phone = {"Authorization": "Bearer " + api.post("/api/auth/pair", json={"code": phone_code["code"]},
                                                      headers=CSRF).json()["token"]}

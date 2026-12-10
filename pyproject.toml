@@ -41,7 +41,7 @@ embeddings = ["model2vec>=0.4"]
 voice = ["faster-whisper>=1.0"]
 # Optical character recognition for scanned PDFs/images (also needs the Tesseract binary)
 ocr = ["pytesseract>=0.3.10", "Pillow>=10"]
-dev = ["pytest>=8", "reportlab>=4"]
+dev = ["pytest>=8", "reportlab>=4", "ruff>=0.6"]
 all = ["synapse-os[embeddings,voice,ocr]"]
 
 [project.scripts]

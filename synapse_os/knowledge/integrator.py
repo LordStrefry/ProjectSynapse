@@ -23,7 +23,7 @@ from ..research.evidence import evidence_label, evidence_rank
 from ..research.models import SourceRecord
 from ..schema import EVIDENCE_LEVELS, relation_info
 from ..util import iso, light_stem, normalize_name, today_str, tokenize, truncate
-from ..vault.markdown import NoteDocument, embeddable_markdown, link_target, wikilink
+from ..vault.markdown import NoteDocument, embeddable_markdown, wikilink
 from .classifier import classify, valid_domain
 from .extract import ClaimSpec, ConceptSpec, RelationSpec, support_score
 
@@ -76,7 +76,12 @@ class KnowledgeIntegrator:
                 return self.notes.get_row(row["note_id"])
         return self.notes.find_by_name(rec.note_title(), types=("source", "document"))
 
-    def ensure_source(self, rec: SourceRecord, *, context: str | None = None) -> NoteChange:
+    def ensure_source(self, rec: SourceRecord, *, context: str | None = None, verified: str | None = None,
+                      privacy: str = "public", history: str | None = None) -> NoteChange:
+        """Find or create the source note for ``rec``.
+
+        ``verified`` overrides the default provenance statement (records imported from a user's bibliography
+        file are not retrieved from a database, so they must not claim to be)."""
         existing = self.find_source(rec)
         if existing is not None:
             change = NoteChange(existing["id"], existing["title"], existing["path"], "source", False)
@@ -109,7 +114,7 @@ class KnowledgeIntegrator:
             "provider": rec.provider,
             "providers": rec.providers,
             "retrieved": iso(),
-            "verified": f"retrieved from {', '.join(rec.providers) or rec.provider}",
+            "verified": verified or f"retrieved from {', '.join(rec.providers) or rec.provider}",
             "domain": cls.primary,
             "domains": cls.domains,
             "injection_warning": True if rec.injection_flag else None,
@@ -117,7 +122,8 @@ class KnowledgeIntegrator:
         peer = {True: "yes", False: "no (preprint or registry)", None: "unknown"}[rec.peer_reviewed]
         summary = (f"{rec.citation()}\n**Design:** {level.label if level else design}"
                    f"{f' (classified from {rec.design_basis})' if rec.design_basis else ''} · **Peer reviewed:** {peer}"
-                   f" · **Retrieved:** {today_str()} via {', '.join(rec.providers) or rec.provider}")
+                   + (f" · **Provenance:** {verified}" if verified else
+                      f" · **Retrieved:** {today_str()} via {', '.join(rec.providers) or rec.provider}"))
         sections: list[tuple[str, str]] = []
         warnings = []
         if rec.retracted:
@@ -135,8 +141,9 @@ class KnowledgeIntegrator:
         sections.append(("Notes", ""))
         ref = self.notes.create(
             note_type="source", title=rec.note_title(), summary=summary, summary_label="Source",
-            frontmatter=fm, privacy="public", extra_sections=[(h, t) for h, t in sections if h != "Notes"],
-            history=f"Retrieved via {', '.join(rec.providers) or rec.provider}" + (f" while answering {context}" if context else ""),
+            frontmatter=fm, privacy=privacy, extra_sections=[(h, t) for h, t in sections if h != "Notes"],
+            history=history or (f"Retrieved via {', '.join(rec.providers) or rec.provider}"
+                                + (f" while answering {context}" if context else "")),
         )
         if rec.injection_flag:
             self.app.review.add("injection-warning", f"Instruction-like text in source: {truncate(rec.title, 90)}",
