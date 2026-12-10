@@ -89,7 +89,9 @@ function SubmitCard({ offline, kinds, onDone }: { offline: boolean; kinds?: Reco
   const [request, setRequest] = useState("");
   const [when, setWhen] = useState<string>("tonight");
   const [kind, setKind] = useState("");
+  const [journals, setJournals] = useState<Journal[]>([]);
   const [busy, setBusy] = useState(false);
+  const taskKind = journals.length ? "monitor" : kind || undefined;
 
   const submit = async () => {
     const text = request.trim();
@@ -97,14 +99,19 @@ function SubmitCard({ offline, kinds, onDone }: { offline: boolean; kinds?: Reco
     setBusy(true);
     try {
       if (offline) {
-        await enqueue({ kind: "research", request: text, when, task_kind: kind || undefined });
+        // Offline the request text carries the journals, in the form the server reads: "(journals: NEJM, JAMA)".
+        const withJournals = journals.length ? `${text} (journals: ${journals.map((j) => j.short).join(", ")})` : text;
+        await enqueue({ kind: "research", request: withJournals, when, task_kind: taskKind });
         toast("Kept on this device: it will be queued for research when your computer is reachable.", "info");
       } else {
-        const out = await post("/api/tasks", { request: text, when, kind: kind || undefined });
+        const out = await post("/api/tasks", {
+          request: text, when, kind: taskKind, journals: journals.length ? journals.map((j) => j.id) : undefined,
+        });
         toast(out.duplicate ? `Already in the queue: “${out.task.title}”.` : `Queued: “${out.task.title}”.`, out.duplicate ? "info" : "good");
         onDone();
       }
       setRequest("");
+      setJournals([]);
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -117,7 +124,8 @@ function SubmitCard({ offline, kinds, onDone }: { offline: boolean; kinds?: Reco
       <div className="form">
         <label className="field">
           <span>What should SYNAPSE research or learn?</span>
-          <textarea rows={2} value={request} maxLength={4000} placeholder="Investigate recent developments in dengue vaccine research"
+          <textarea rows={2} value={request} maxLength={4000}
+            placeholder={journals.length ? "A topic, for example antimicrobial resistance (or leave the topic broad)" : "Investigate recent developments in dengue vaccine research"}
             onChange={(e) => setRequest(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(); }} />
         </label>
@@ -130,7 +138,8 @@ function SubmitCard({ offline, kinds, onDone }: { offline: boolean; kinds?: Reco
           </label>
           <label className="field">
             <span>Kind of task</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select value={taskKind ?? ""} onChange={(e) => setKind(e.target.value)} disabled={journals.length > 0}
+              title={journals.length ? "Watching journals is a task that looks for new publications every week" : undefined}>
               <option value="">Decide from the request</option>
               {Object.entries(kinds ?? {}).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
@@ -139,12 +148,52 @@ function SubmitCard({ offline, kinds, onDone }: { offline: boolean; kinds?: Reco
             <Icon name="beaker" size={15} /> {offline ? "Keep for later" : busy ? "Queuing…" : "Queue research"}
           </button>
         </div>
+        {!offline && <JournalPicker chosen={journals} onChange={setJournals} />}
         <p className="muted small">
           Broad requests (“learn biochemistry”) are split into smaller questions when the task runs. Outside sources are free
           scholarly services; nothing that costs money is used.
         </p>
       </div>
     </Card>
+  );
+}
+
+type Journal = { id: string; short: string; name: string; group: string; field: string; index_label: string };
+
+/** Journals a monitoring task can watch. The list is loaded only when opened. */
+function JournalPicker({ chosen, onChange }: { chosen: Journal[]; onChange: (journals: Journal[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const list = useApi<{ journals: Journal[]; groups: string[]; note: string }>(open ? "/api/journals" : null);
+  const isChosen = (j: Journal) => chosen.some((c) => c.id === j.id);
+  const toggle = (j: Journal) => onChange(isChosen(j) ? chosen.filter((c) => c.id !== j.id) : [...chosen, j]);
+  return (
+    <details className="journal-picker" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>Watch particular journals{chosen.length ? ` · ${chosen.map((j) => j.short).join(", ")}` : ""}</summary>
+      {list.loading && <Spinner label="Loading the list of journals" />}
+      <ErrorBox error={list.error} retry={list.reload} />
+      {list.data && (
+        <div className="journal-groups">
+          {list.data.groups.map((group) => (
+            <div key={group} className="journal-group">
+              <div className="muted small">{group}</div>
+              <div className="chips">
+                {list.data!.journals.filter((j) => j.group === group).map((j) => (
+                  <button key={j.id} type="button" className={`chip chip-btn${isChosen(j) ? " active" : ""}`}
+                    aria-pressed={isChosen(j)} title={`${j.name}: ${j.field}; new records from ${j.index_label}`}
+                    onClick={() => toggle(j)}>
+                    {j.short}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p className="muted small">
+            {list.data.note} Choosing journals makes this a task that looks for new publications every week; leave the
+            topic broad to see everything new.
+          </p>
+        </div>
+      )}
+    </details>
   );
 }
 

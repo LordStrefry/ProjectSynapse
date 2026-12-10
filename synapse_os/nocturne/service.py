@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -18,7 +19,7 @@ from typing import Any
 
 from ..proclock import ProcessLock, is_alive
 from ..sentinel import injection_score, scan_sensitive
-from ..util import iso, new_id, parse_iso, truncate, utcnow
+from ..util import iso, new_id, normalize_name, parse_iso, truncate, utcnow
 from . import planner
 from .gaps import GapService
 from .gates import Sensors, evaluate, next_window_start
@@ -79,8 +80,12 @@ class Nocturne:
     def submit(self, request: str, *, kind: str | None = None, queue: str | None = None, when: str | None = None,
                priority: int | None = None, mode: str | None = None, agent: str | None = None,
                level: str | None = None, project: str | None = None, privacy: str | None = None,
-               recurrence: str | None = None, origin: str = "user", origin_ref: str | None = None) -> dict:
-        """Add a research request to the queue. Returns {"task", "duplicate", "note"}."""
+               recurrence: str | None = None, origin: str = "user", origin_ref: str | None = None,
+               journals: list[str] | None = None) -> dict:
+        """Add a research request to the queue. Returns {"task", "duplicate", "note"}.
+
+        ``journals`` (ids or names) restricts a monitoring task to those journals; they are written into the
+        request as a "(journals: …)" suffix, so the request alone says what the task watches."""
         from ..agents.registry import AGENTS
         from ..research.engine import MODES
         from ..schema import PRIVACY_CLASSES
@@ -93,9 +98,17 @@ class Nocturne:
             kinds = ", ".join(sorted({f.kind for f in findings if f.severity == "block"}))
             raise TaskError(f"This request looks like it contains personal identifiers ({kinds}). Research requests "
                             "are sent to public research services, so remove them first.")
+        from ..research import journals as J
+
+        if journals or J.take_suffix(request)[1]:
+            kind = kind or "monitor"
         kind = kind or planner.classify(request)
         if kind not in KINDS:
             raise TaskError(f"Unknown kind of task {kind!r}.")
+        if kind == "monitor":
+            request = self._with_journals(request, journals or [])
+        elif journals:
+            raise TaskError("Journals can be chosen only for a task that watches for new publications.")
         if mode and mode not in MODES:
             raise TaskError(f"Unknown research mode {mode!r}.")
         if agent and agent not in AGENTS:
@@ -497,6 +510,28 @@ class Nocturne:
             "interactive_requests": self._interactive,
         }
 
+    @staticmethod
+    def _with_journals(request: str, journals: list[str]) -> str:
+        """``request`` with the chosen journals added to its "(journals: …)" suffix (checked against the list)."""
+        from ..research import journals as J
+
+        rest, named = J.take_suffix(request)
+        try:
+            chosen = J.require([*named, *journals])
+        except ValueError as exc:
+            raise TaskError(str(exc)) from exc
+        topic, in_sentence, _ = planner.monitor_target(rest)
+        if (chosen or in_sentence) and QUESTION_RE.search(topic or ""):
+            raise TaskError("To watch journals, describe a topic (for example “antimicrobial resistance”) rather "
+                            "than ask a question; questions are researched as ordinary tasks.")
+        extra = [j for j in chosen if j not in in_sentence]
+        if len(in_sentence) + len(extra) > MAX_JOURNALS:
+            raise TaskError(f"A task can watch at most {MAX_JOURNALS} journals; split the request into several.")
+        out = J.with_journals(rest, extra)
+        if not 3 <= len(out) <= 4000:
+            raise TaskError("A research request needs between 3 and 4000 characters.")
+        return out
+
     # ------------------------------------------------------------------ sources for monitoring
     def recent_publications(self, topic: str, since: str, limit: int = 25) -> list:
         """Publications on ``topic`` first published on or after ``since`` (Europe PMC; newest first)."""
@@ -510,17 +545,91 @@ class Nocturne:
                 raise Deferred("no research source could be reached", minutes=30)
             return result.selected
         try:
-            from ..research.evidence import assess
-
-            records = [assess(r) for r in conn.search_recent(topic, since, limit=limit)]
+            records = conn.search_recent(topic, since, limit=limit)
         except NetworkUnavailable as exc:
             raise Deferred(f"Europe PMC could not be reached ({exc})", minutes=30) from exc
         except SourceHTTPError as exc:
+            if temporary(exc):
+                raise Deferred(f"Europe PMC is busy or unavailable (error {exc.status})", minutes=30) from exc
             raise RuntimeError(f"Europe PMC answered with an error: {exc}") from exc
+        return self._screen(records)
+
+    def journal_publications(self, topic: str, targets: list, limit: int = 25) -> dict:
+        """New records in particular journals: ``targets`` is a list of (Journal, since) pairs.
+
+        Each journal is searched on its own (so a prolific journal cannot crowd out a small one) in the index its
+        entry names; a journal Europe PMC cannot answer for is looked up in Crossref instead. Only bibliographic
+        records and abstracts are retrieved. Returns {"records", "journals"}, where each entry of "journals" says
+        where the journal was searched, from when, how many records were found, and any problem."""
+        from ..research.http import NetworkUnavailable, SourceHTTPError
+        from ..research.journals import INDEX_LABELS
+        from .runner import Deferred
+
+        enabled = set(self.app.config.research.sources)
+        conns = {key: self.app.research.connectors.get(key) for key in ("europepmc", "crossref")}
+        conns = {k: c for k, c in conns.items() if c is not None and k in enabled}
+        if not conns:
+            raise RuntimeError("Watching journals needs Europe PMC or Crossref, and both are switched off in "
+                               "Settings → Research sources.")
+        records, report, seen = [], [], set()
+        temporary_failures = 0
+        for journal, since in targets:
+            order = [journal.index] + [k for k in ("europepmc", "crossref") if k != journal.index]
+            order = [k for k in order if k in conns]
+            entry = {"journal": journal.id, "name": journal.short, "since": since, "via": None, "found": 0,
+                     "problems": []}
+            for key in order:
+                try:
+                    if key == "europepmc":
+                        found = conns[key].search_recent(topic, since, limit=limit, issns=journal.issns)
+                    else:
+                        found = conns[key].search_recent(topic, since, issn=journal.issns[0], limit=limit)
+                except NetworkUnavailable as exc:
+                    entry["problems"].append(f"{INDEX_LABELS[key]} could not be reached ({exc})")
+                    entry["temporary"] = True
+                    continue
+                except SourceHTTPError as exc:
+                    entry["problems"].append(f"{INDEX_LABELS[key]} answered with error {exc.status}")
+                    entry["temporary"] = entry.get("temporary") or temporary(exc)
+                    continue
+                entry.update(via=key, via_label=INDEX_LABELS[key], found=len(found), temporary=False)
+                for rec in found:
+                    key_ = (rec.doi or "").lower() or rec.pmid or normalize_name(rec.title)
+                    if key_ and key_ not in seen:
+                        seen.add(key_)
+                        records.append(rec)
+                break
+            if entry["via"] is None and entry.get("temporary"):
+                temporary_failures += 1
+            report.append(entry)
+        if not any(e["via"] for e in report):
+            if temporary_failures:
+                raise Deferred("no journal index could be reached: " + "; ".join(
+                    p for e in report for p in e["problems"]), minutes=30)
+            raise RuntimeError("The journal indexes refused the searches: " + "; ".join(
+                p for e in report for p in e["problems"]))
+        records.sort(key=lambda r: r.published or str(r.year or ""), reverse=True)
+        return {"records": self._screen(records), "journals": report}
+
+    @staticmethod
+    def _screen(records: list) -> list:
+        from ..research.evidence import assess
+
+        records = [assess(r) for r in records]
         for rec in records:  # retrieved text is data: flag instruction-like abstracts, as the engine does
             score, _ = injection_score(f"{rec.title}\n{rec.abstract or ''}")
             rec.injection_flag = rec.injection_flag or score >= 0.5
         return records
+
+
+MAX_JOURNALS = 12
+QUESTION_RE = re.compile(r"^(what|which|who|whom|whose|when|where|why|how|is|are|was|were|does|do|did|"
+                         r"can|could|should|would|will)\b|\?\s*$", re.I)
+
+
+def temporary(exc) -> bool:
+    """Whether a source's HTTP error is worth retrying later (rate limits and server errors)."""
+    return getattr(exc, "status", 0) in (408, 425, 429) or getattr(exc, "status", 0) >= 500
 
 
 def as_public(task: dict[str, Any]) -> dict[str, Any]:

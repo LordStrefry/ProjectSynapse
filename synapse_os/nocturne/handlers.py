@@ -315,45 +315,78 @@ class DecomposeHandler(Handler):
 
 
 class MonitorHandler(Handler):
-    """Look for publications on a topic that appeared since the last run; flag notable ones."""
+    """Look for publications on a topic (or in particular journals) that appeared since the last run.
+
+    Each run searches again from 14 days before the previous successful run, because indexes add records some
+    days after their publication date; what was already seen is skipped. New records become source notes (at
+    most ``MAX_NEW`` a run, newest first; the rest are listed in the report, not added). Notable designs are
+    flagged for review."""
 
     MAX_NEW = 12
+    LOOKBACK_DAYS = 14
+    FIRST_WINDOW_DAYS = 30
     NOTABLE = {"rct", "meta-analysis", "systematic-review", "guideline"}
+
+    def since(self, last: str | None) -> str:
+        from datetime import date, timedelta
+
+        today = utcnow().date()
+        if not last:
+            return (today - timedelta(days=self.FIRST_WINDOW_DAYS)).isoformat()
+        return (date.fromisoformat(last[:10]) - timedelta(days=self.LOOKBACK_DAYS)).isoformat()
 
     def run(self, ctx: TaskContext) -> str:
         task = ctx.task
         state = ctx.checkpoint.setdefault("monitor", {})
-        topic = planner.topic_of(task["request"])
-        since = state.get("since") or (utcnow().date().fromordinal(utcnow().date().toordinal() - 30)).isoformat()
+        topic, journals, hint = planner.monitor_target(task["request"])
+        if hint and not state.get("hinted"):
+            ctx.note(hint)
+            state["hinted"] = True
+        what = f"“{topic}”" if topic else "every new article"
+        where = f" in {', '.join(j.short for j in journals)}" if journals else ""
 
         def search() -> dict:
+            if journals:
+                last_ok = state.setdefault("journal_since", {})
+                targets = [(j, self.since(last_ok.get(j.id))) for j in journals]
+                out = ctx.service.journal_publications(topic, targets)
+                return {"since": min(s for _, s in targets), "records": [r.to_dict() for r in out["records"]],
+                        "journals": out["journals"], "topic": topic}
+            since = self.since(state.get("since"))
             records = ctx.service.recent_publications(topic, since)
-            return {"since": since, "records": [r.to_dict() for r in records]}
+            return {"since": since, "records": [r.to_dict() for r in records], "topic": topic}
 
-        found = ctx.stage("search", "retrieving", f"Looking for publications since {since}", search)
+        found = ctx.stage("search", "retrieving", f"Looking for {what}{where} since "
+                          f"{self.since(state.get('since'))}", search)
 
         def process() -> dict:
             from ..research.models import SourceRecord
 
-            seen = set(state.get("seen") or [])
-            new, integrator = [], ctx.app.assistant.integrator
+            seen = list(state.get("seen") or [])
+            known = set(seen)
+            new, skipped, integrator = [], [], ctx.app.assistant.integrator
+            context = f"Found by monitoring {what}{where}"
             for data in found["records"]:
                 rec = SourceRecord.from_dict(data)
-                key = rec.doi or rec.pmid or rec.pmcid or normalize_name(rec.title)
-                if not key or key in seen:
+                key = (rec.doi or "").lower() or rec.pmid or rec.pmcid or normalize_name(rec.title)
+                if not key or key in known:
                     continue
-                seen.add(key)
-                change = integrator.ensure_source(rec, context=f"Found by monitoring “{topic}”", privacy="public",
-                                                  history=f"Added by the research queue (monitoring {topic})")
+                if len(new) >= self.MAX_NEW:  # listed in the report, not added, and looked at again next run
+                    skipped.append({"title": rec.title, "venue": rec.venue, "published": rec.published,
+                                    "url": rec.best_url()})
+                    continue
+                known.add(key)
+                seen.append(key)
+                change = integrator.ensure_source(rec, context=context, privacy="public",
+                                                  history=f"Added by the research queue (monitoring {what}{where})")
                 if change.created:
                     ctx.add_usage(sources_added=1, notes_created=1)
                 new.append({"note_id": change.id, "title": rec.title, "design": rec.study_design or rec.evidence_level,
                             "year": rec.year, "published": rec.published, "retracted": rec.retracted,
-                            "created": change.created, "url": rec.best_url()})
-                if len(new) >= self.MAX_NEW:
-                    break
-            state["seen"] = sorted(seen)[-2000:]
-            return {"new": new}
+                            "created": change.created, "url": rec.best_url(), "venue": rec.venue,
+                            "abstract": bool(rec.abstract), "open_access": bool(rec.open_access)})
+            state["seen"] = seen[-3000:]  # oldest first, so the oldest are forgotten first
+            return {"new": new, "skipped": skipped[:30], "more": len(skipped)}
 
         processed = ctx.stage("process", "processing", "Adding new publications to the vault", process)
 
@@ -363,14 +396,30 @@ class MonitorHandler(Handler):
                 if item["retracted"]:
                     continue  # the integrator already raised a retraction flag
                 if item["created"] and (item["design"] or "") in self.NOTABLE:
+                    venue = f" in {item['venue']}" if item.get("venue") else ""
                     ctx.flag("emerging-development", item["title"],
-                             f"New {item['design']} on {topic} (published {item['published'] or item['year']}).",
+                             f"New {item['design']}{venue} on {topic or 'a watched journal'} (published "
+                             f"{item['published'] or item['year']}).",
                              data={"note_id": item["note_id"], "url": item["url"]}, key=f"emerging:{item['note_id']}")
                     flagged += 1
             return {"flagged": flagged}
 
         ctx.stage("flag", "analyzing", "Flagging notable new evidence", flag)
-        state["since"] = utcnow().date().isoformat()
+        today = utcnow().date().isoformat()
+        if journals:
+            last_ok = state.setdefault("journal_since", {})
+            for entry in found.get("journals") or []:
+                if entry.get("via"):
+                    last_ok[entry["journal"]] = today
+        state["since"] = today
+        missed = [e for e in found.get("journals") or [] if not e.get("via")]
+        if missed:
+            ctx.note("Not searched this run: " + "; ".join(f"{e['name']} ({'; '.join(e['problems'])})"
+                                                          for e in missed) + ". The next run searches again from "
+                     "their last successful run.")
+        if processed.get("more"):
+            ctx.note(f"{processed['more']} more new publication(s) were found than the {self.MAX_NEW} added per run; "
+                     "they are listed in the report and looked at again next run.")
         return "done"
 
 

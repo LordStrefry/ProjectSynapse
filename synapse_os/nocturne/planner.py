@@ -106,6 +106,31 @@ def topic_of(request: str) -> str:
     return text or request.strip()
 
 
+def monitor_target(request: str) -> tuple[str, list, str | None]:
+    """What a monitoring request watches: (topic, journals, hint).
+
+    "Monitor antimicrobial resistance in NEJM and The Lancet" watches that topic in two journals; "Monitor NEJM"
+    watches everything new in NEJM (the topic is then ""). Journals come from where the sentence names them, or
+    from a "(journals: …)" suffix added by the forms. The hint explains an ambiguous name that was not taken as a
+    journal. Raises ValueError for a journal SYNAPSE does not know in the suffix."""
+    from ..research import journals as J
+
+    text, named = J.take_suffix(re.sub(r"\s+", " ", request or "").strip())
+    chosen = J.require(named) if named else []
+    lead = _LEAD.match(text)
+    lead_end = lead.end() if lead else 0
+    text, found, hint = J.split_names(text, lead_end)
+    chosen += [j for j in found if j not in chosen]
+    if chosen:
+        hint = None
+    rest = text[lead_end:].strip(" ,;:") if len(text) > lead_end else ""
+    topic = topic_of(text) if rest or not lead else ""
+    topic = re.sub(r"^(for|about|on|regarding|concerning)\s+", "", topic, flags=re.I).strip()
+    if chosen and not J.topic_terms(topic):
+        topic = ""
+    return topic, chosen, hint
+
+
 def _template_questions(kind: str, topic: str, level: str | None, recent: bool) -> list[dict]:
     # The level shapes the explanation, not the search: "at undergraduate level" in a literature query finds papers
     # about teaching the subject. Background questions search encyclopedic sources for the topic itself.

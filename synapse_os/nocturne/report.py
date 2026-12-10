@@ -7,6 +7,7 @@ review items and gaps). No model writes it, so it cannot overstate what was done
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from ..util import truncate
@@ -45,6 +46,14 @@ def _link(app, note_id: str | None) -> str | None:
     return f"[[{row['title']}]]"
 
 
+def md_link(text: str, url: str | None) -> str:
+    """A Markdown link to an outside address, with the text's brackets escaped (titles come from outside)."""
+    text = re.sub(r"([\\\[\]])", r"\\\1", text or "")
+    if url and re.fullmatch(r"https?://[^\s<>]+", url):
+        return f"[{text}](<{url}>)"
+    return text
+
+
 def _totals(tasks: list[dict]) -> dict[str, float]:
     keys = ("requests", "model_calls", "sources_added", "notes_created", "claims_checked", "seconds")
     return {k: sum(float((t["usage"] or {}).get(k, 0) or 0) for t in tasks) for k in keys}
@@ -80,7 +89,21 @@ def report_lines(service, root: dict, tasks: list[dict], checkpoint: dict, parti
             link = _link(app, child["note_id"]) if child["note_id"] != root["note_id"] else None
             extra = f" ({child['state_label'].lower()})" if child["state"] not in ("completed",) else ""
             lines.append(f"- [{done}] {truncate(child['title'], 200)}{extra}" + (f" · {link}" if link else ""))
-    monitor = (checkpoint.get("stages") or {}).get("process") if root["kind"] == "monitor" else None
+    stages = checkpoint.get("stages") or {}
+    monitor = stages.get("process") if root["kind"] == "monitor" else None
+    search = stages.get("search") if root["kind"] == "monitor" else None
+    if search and search.get("journals"):
+        lines += ["", "### Journals watched", ""]
+        for entry in search["journals"]:
+            if entry.get("via"):
+                lines.append(f"- {entry['name']}: searched in {entry.get('via_label') or entry['via']} from "
+                             f"{entry['since']}; {entry['found']} record(s) found"
+                             + (f" (after: {'; '.join(entry['problems'])})" if entry.get("problems") else ""))
+            else:
+                lines.append(f"- {entry['name']}: not searched this run ({'; '.join(entry['problems'])})")
+        lines += ["", "SYNAPSE reads only the bibliographic record and, where one is published, the abstract. It "
+                      "does not open articles on publishers' sites, so an article behind a paywall has not been "
+                      "read in full."]
     if monitor is not None:
         new = monitor.get("new") or []
         lines += ["", f"### New publications in the last run ({len(new)})", ""]
@@ -88,10 +111,19 @@ def report_lines(service, root: dict, tasks: list[dict], checkpoint: dict, parti
             lines.append("- None found since the previous run.")
         for item in new[:30]:
             link = _link(app, item.get("note_id")) or truncate(item.get("title") or "", 160)
+            venue = f" · {item['venue']}" if item.get("venue") and search and search.get("journals") else ""
             design = f" · {item['design']}" if item.get("design") else ""
             when = f" · {item.get('published') or item.get('year')}" if item.get("published") or item.get("year") \
                 else ""
-            lines.append(f"- {link}{design}{when}" + (" · **retracted**" if item.get("retracted") else ""))
+            read = " · record only, no abstract" if item.get("abstract") is False else ""
+            lines.append(f"- {link}{venue}{design}{when}{read}" + (" · **retracted**" if item.get("retracted") else ""))
+        if monitor.get("more"):
+            lines += ["", f"### Found but not added ({monitor['more']})", "",
+                      "More new publications were found than the research queue adds in one run. They were not "
+                      "added to the vault; the next run looks at them again.", ""]
+            for item in monitor.get("skipped") or []:
+                title = truncate(item.get("title") or "", 160)
+                lines.append(f"- {md_link(title, item.get('url'))}")
     flags: list[dict[str, Any]] = []
     for task in tasks:
         source = checkpoint if task["id"] == root["id"] else (task["checkpoint"] or {})

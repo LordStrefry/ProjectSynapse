@@ -257,6 +257,21 @@ async function main() {
     await page.locator(".task-row", { hasText: "enzyme kinetics" }).getByText("Cancelled", { exact: true }).waitFor({ timeout: 15000 });
   });
 
+  await check("watch particular journals from the research form", async () => {
+    await page.goto(base + "/research");
+    await page.getByText("Watch particular journals").click();
+    await page.getByRole("button", { name: "NEJM", exact: true }).click();
+    await page.getByRole("button", { name: "The Lancet", exact: true }).click();
+    await page.getByText("Watch particular journals · NEJM, The Lancet").waitFor({ timeout: 5000 });
+    await page.getByLabel("What should SYNAPSE research or learn?").fill("Antimicrobial resistance");
+    await page.getByRole("button", { name: "Queue research" }).click();
+    await page.locator(".task-row", { hasText: "(journals: NEJM, The Lancet)" }).waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=20");
+    const task = tasks.find((t) => t.request === "Antimicrobial resistance (journals: NEJM, The Lancet)");
+    if (!task) throw new Error("the journals were not added to the request");
+    if (task.kind !== "monitor" || task.recurrence !== "weekly") throw new Error(`not a weekly monitor: ${task.kind}`);
+  });
+
   await check("the review center shows a flag and records the decision", async () => {
     await page.goto(base + "/review");
     const card = page.locator(".review-card", { hasText: "Smoke test flag" });

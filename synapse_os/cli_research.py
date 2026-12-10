@@ -30,7 +30,8 @@ def cmd_task(args) -> int:
         if args.action == "add":
             request = " ".join(args.text).strip()
             out = svc.submit(request, kind=args.kind, queue=args.queue, when=args.when, level=args.level,
-                             recurrence=args.repeat, mode=args.mode, project=args.project)
+                             recurrence=args.repeat, mode=args.mode, project=args.project,
+                             journals=args.journal or None)
             task = out["task"]
             if args.json:
                 print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
@@ -42,6 +43,18 @@ def cmd_task(args) -> int:
                     print(f"It needs your approval first: synapse task approve {task['id']}")
                 elif not args.when or args.when == "now":
                     print("It runs while `synapse start` is running (or now with `synapse research run`).")
+        elif args.action == "journals":
+            from .research.journals import GROUPS, INDEX_LABELS, JOURNALS
+
+            if args.json:
+                print(json.dumps([j.as_dict() for j in JOURNALS], indent=2, ensure_ascii=False))
+                return 0
+            for group in GROUPS:
+                print(group)
+                for j in (j for j in JOURNALS if j.group == group):
+                    print(f"  {j.id:<36} {j.name} ({j.field}; new records from {INDEX_LABELS[j.index]})")
+            print("\nWatch journals with: synapse task add \"Monitor <topic>\" --journal nejm --journal lancet")
+            print("Only bibliographic records and abstracts are read; articles are not opened on publishers' sites.")
         elif args.action == "list":
             states = args.state.split(",") if args.state else None
             tasks = svc.store.list(states=states, queue=args.queue, roots_only=not args.all, limit=args.limit)
@@ -251,7 +264,7 @@ def register(sub) -> None:
 
     p = sub.add_parser("task", help="the research queue: add, list, show, pause, resume, cancel, approve tasks")
     p.add_argument("action", choices=["add", "list", "show", "pause", "resume", "cancel", "approve", "retry",
-                                      "run-now", "status"])
+                                      "run-now", "status", "journals"])
     p.add_argument("ids", nargs="*", help="task id(s), or the request text for 'add'")
     p.add_argument("--kind", choices=["question", "investigate", "learn", "monitor", "gaps", "contradictions",
                                       "verify"], help="kind of task (guessed from the text if left out)")
@@ -262,6 +275,8 @@ def register(sub) -> None:
     p.add_argument("--repeat", help="daily, weekly, monthly or 'every N days' (monitoring repeats weekly)")
     p.add_argument("--mode", help="research mode (standard, deep, literature-review, ...)")
     p.add_argument("--project")
+    p.add_argument("--journal", action="append", metavar="JOURNAL",
+                   help="watch only this journal (repeatable; 'synapse task journals' lists them)")
     p.add_argument("--state", help="comma-separated states to list")
     p.add_argument("--all", action="store_true", help="list sub-tasks as separate rows")
     p.add_argument("--limit", type=int, default=50)

@@ -8,7 +8,7 @@ Endpoints:
   Europe PMC       https://www.ebi.ac.uk/europepmc/webservices/rest/search
   PubMed           https://eutils.ncbi.nlm.nih.gov/entrez/eutils/{esearch,efetch}.fcgi
   OpenAlex         https://api.openalex.org/works            (free API key required since 2026)
-  Crossref         https://api.crossref.org/works
+  Crossref         https://api.crossref.org/works and /journals/{issn}/works
   arXiv            https://export.arxiv.org/api/query
   Semantic Scholar https://api.semanticscholar.org/graph/v1/paper/search
   ClinicalTrials   https://clinicaltrials.gov/api/v2/studies
@@ -27,6 +27,7 @@ from defusedxml import ElementTree as SafeET
 
 from ..util import iso, utcnow
 from .http import PoliteClient
+from .journals import FILLER, matches_topic, topic_terms
 from .models import SourceRecord, clean_doi
 
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -38,6 +39,13 @@ def _text(value) -> str:
         return ""
     text = re.sub(r"<[^>]+>", " ", unescape(str(value)))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _date(value: str) -> str:
+    value = (value or "")[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"since must be a date (YYYY-MM-DD), not {value!r}")
+    return value
 
 
 def _year(value) -> int | None:
@@ -80,10 +88,7 @@ class EuropePMC(Connector):
             purpose="literature search", summary=query)
         return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
 
-    MONITOR_FILLER = {"research", "recent", "new", "latest", "developments", "development", "studies", "study",
-                      "publications", "publication", "papers", "paper", "literature", "evidence", "findings",
-                      "advances", "progress", "update", "updates", "trends", "field", "topic", "involving",
-                      "concerning", "about", "on", "in", "of", "the", "a", "an", "and", "for", "to", "with"}
+    MONITOR_FILLER = FILLER
 
     @classmethod
     def title_abstract_query(cls, topic: str) -> str:
@@ -98,18 +103,24 @@ class EuropePMC(Connector):
             return 'TITLE_ABS:"' + " ".join(words) + '"'
         return " AND ".join(f"TITLE_ABS:{w}" for w in words[:8])
 
-    def search_recent(self, query: str, since: str, limit: int = 25) -> list[SourceRecord]:
-        """Records on ``query`` (in title or abstract) first published on or after ``since`` (YYYY-MM-DD)."""
-        since = since[:10]
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
-            raise ValueError(f"since must be a date (YYYY-MM-DD), not {since!r}")
+    def search_recent(self, query: str, since: str, limit: int = 25, *,
+                      issns: tuple[str, ...] | list[str] = ()) -> list[SourceRecord]:
+        """Records on ``query`` (in title or abstract) first published on or after ``since`` (YYYY-MM-DD).
+
+        With ``issns``, only records from those journals; the topic may then be empty (every new record)."""
+        since = _date(since)
         today = utcnow().date().isoformat()
+        clauses = []
+        if not issns or topic_terms(query):
+            clauses.append(f"({self.title_abstract_query(query)})")
+        if issns:
+            clauses.append("(" + " OR ".join(f'ISSN:"{i}"' for i in issns) + ")")
+        clauses.append(f"FIRST_PDATE:[{since} TO {today}]")
         data = self.client.get_json(f"{self.BASE}/search", params={
-            "query": f"({self.title_abstract_query(query)}) AND FIRST_PDATE:[{since} TO {today}]", "format": "json",
-            "resultType": "core",
+            "query": " AND ".join(clauses), "format": "json", "resultType": "core",
             "pageSize": max(1, min(limit, 100)), "sort": "P_PDATE_D desc"},
-            purpose="publication monitoring", summary=f"{query} (since {since})", ttl_hours=6,
-            timeout=max(45.0, float(self.config.research.timeout_seconds)))  # date-sorted searches can be slow
+            purpose="publication monitoring", summary=f"{query or 'all new records'} (since {since})", ttl_hours=6,
+            timeout=max(90.0, float(self.config.research.timeout_seconds)))  # date-sorted searches can be slow
         return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
 
     @staticmethod
@@ -301,6 +312,34 @@ class Crossref(Connector):
                 return None
             raise
         return self.parse(data.get("message", {}))
+
+    SELECT = ("DOI,title,author,issued,published,type,container-title,abstract,URL,is-referenced-by-count,"
+              "updated-by")
+
+    def search_recent(self, query: str, since: str, *, issn: str, limit: int = 40) -> list[SourceRecord]:
+        """Journal articles in the journal ``issn`` published on or after ``since``, on ``query`` if it has words.
+
+        Crossref matches loosely, so its results are kept only when the title (or the abstract, where the
+        publisher deposited one) contains the topic the way a title-and-abstract search would."""
+        since = _date(since)
+        if not re.fullmatch(r"\d{4}-\d{3}[\dX]", issn or ""):
+            raise ValueError(f"not an ISSN: {issn!r}")
+        today = utcnow().date().isoformat()
+        terms = topic_terms(query)
+        params = {"filter": f"from-pub-date:{since},until-pub-date:{today},type:journal-article",
+                  "rows": max(1, min(limit, 100)), "select": self.SELECT}
+        if terms:
+            params["query.bibliographic"] = " ".join(terms)
+        else:
+            params.update(sort="published", order="desc")
+        data = self.client.get_json(f"{self.BASE}/journals/{issn}/works", params=params,
+                                    purpose="publication monitoring",
+                                    summary=f"{query or 'all new articles'} in {issn} (since {since})", ttl_hours=6,
+                                    timeout=max(45.0, float(self.config.research.timeout_seconds)))
+        records = [self.parse(i) for i in data.get("message", {}).get("items", [])]
+        if terms:
+            records = [r for r in records if matches_topic(r.title, r.abstract, query)]
+        return self._stamp(records)
 
     @staticmethod
     def parse(item: dict) -> SourceRecord:

@@ -47,6 +47,17 @@ class TaskBody(BaseModel):
     project: str | None = Field(default=None, max_length=200)
     privacy: str | None = None
     recurrence: str | None = Field(default=None, max_length=40)
+    journals: list[str] | None = Field(default=None, max_length=12)  # ids from /api/journals (monitoring only)
+
+
+@router.get("/journals")
+def list_journals(dev: Device = Depends(require("read"))):
+    """Journals a monitoring task can watch, and where SYNAPSE looks for their new records."""
+    from ...research.journals import GROUPS, JOURNALS
+
+    return {"journals": [j.as_dict() for j in JOURNALS], "groups": list(GROUPS),
+            "note": "Only bibliographic records and abstracts are read; articles are not opened on publishers' "
+                    "sites, so a paywalled article is never read in full."}
 
 
 @router.post("/tasks")
@@ -57,7 +68,7 @@ def submit_task(body: TaskBody, app=Depends(core), dev: Device = Depends(require
         out = app.nocturne.submit(body.request, kind=body.kind, queue=body.queue, when=body.when,
                                   priority=body.priority, mode=body.mode, agent=body.agent, level=body.level,
                                   project=body.project, privacy=body.privacy, recurrence=body.recurrence,
-                                  origin="user", origin_ref=dev.id)
+                                  origin="user", origin_ref=dev.id, journals=body.journals)
     except TaskError as exc:
         raise HTTPException(400, str(exc)) from exc
     task = out["task"]
