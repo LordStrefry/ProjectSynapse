@@ -106,6 +106,15 @@ async function main() {
 
   const init = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "init", "--vault", VAULT], { cwd: ROOT, encoding: "utf8" });
   if (init.status !== 0) throw new Error(`synapse init failed:\n${init.stdout}\n${init.stderr}`);
+  // One flag in the review center, as the research engine would raise it, so the review screen has something to decide.
+  const seed = spawnSync(PYTHON, ["-c", [
+    "import sys",
+    "from synapse_os.app import Synapse",
+    "app = Synapse(sys.argv[1])",
+    "app.review.add('open-question', 'Smoke test flag', 'Raised by the smoke test to check the review center.',",
+    "               dedupe_key='smoke:flag', origin='system')",
+  ].join("\n"), HOME], { cwd: ROOT, encoding: "utf8" });
+  if (seed.status !== 0) throw new Error(`could not add the review item:\n${seed.stdout}\n${seed.stderr}`);
 
   const port = await freePort();
   server = spawn(PYTHON, ["-m", "synapse_os", "--home", HOME, "start", "--no-browser", "--port", String(port)], {
@@ -224,6 +233,38 @@ async function main() {
     await page.getByLabel("Find a note").fill(TITLE);
     await page.keyboard.press("Enter");
     await page.locator('[aria-label="Selected note"]', { hasText: TITLE }).waitFor({ timeout: 15000 });
+  });
+
+  await check("queue research, pause it, resume it and cancel it", async () => {
+    await page.goto(base + "/research");
+    await page.getByLabel("What should SYNAPSE research or learn?").fill("Learn the basics of enzyme kinetics");
+    await page.getByRole("button", { name: "Queue research" }).click();
+    const row = page.locator(".task-row", { hasText: "enzyme kinetics" });
+    await row.waitFor({ timeout: 15000 });
+    const { tasks } = await api("/api/tasks?limit=20");
+    const task = tasks.find((t) => /enzyme kinetics/.test(t.request));
+    if (!task) throw new Error("the task is not in the queue");
+    for (const [button, state] of [["Pause", "paused"], ["Resume", null], ["Cancel", "cancelled"]]) {
+      await row.getByRole("button", { name: button }).click();
+      await page.waitForFunction(async ([id, want]) => {
+        const r = await fetch(`/api/tasks/${id}`);
+        const t = (await r.json()).task;
+        return want ? t.state === want : t.state !== "paused";
+      }, [task.id, state], { timeout: 15000 });
+      if (state === "cancelled") break;
+    }
+    await page.getByRole("tab", { name: /Failed or cancelled/ }).click();
+    await page.locator(".task-row", { hasText: "enzyme kinetics" }).getByText("Cancelled", { exact: true }).waitFor({ timeout: 15000 });
+  });
+
+  await check("the review center shows a flag and records the decision", async () => {
+    await page.goto(base + "/review");
+    const card = page.locator(".review-card", { hasText: "Smoke test flag" });
+    await card.waitFor({ timeout: 15000 });
+    await card.getByRole("button", { name: "Mark as handled" }).click();
+    await card.waitFor({ state: "detached", timeout: 15000 });
+    const { items } = await api("/api/review?status=resolved");
+    if (!items.some((i) => i.title === "Smoke test flag")) throw new Error("the decision was not recorded");
   });
 
   await check("discoveries open", async () => {

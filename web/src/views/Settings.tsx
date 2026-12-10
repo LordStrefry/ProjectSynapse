@@ -217,14 +217,14 @@ function OfflineCard({ offline }: { offline: boolean }) {
     <Card title="Offline use on this device" id="offline">
       <p className="muted">
         This device keeps copies of your recently updated notes (never Restricted or Academic Confidential ones) so you can read them when the computer is
-        off. Questions and notes written offline wait here until SYNAPSE is reachable. This is separate from syncing the Obsidian vault itself.
+        off. Questions, research requests and notes written offline wait here until SYNAPSE is reachable. This is separate from syncing the Obsidian vault itself.
       </p>
       {queue.length > 0 ? (
         <ul className="list">
           {queue.map((q) => (
             <li key={q.id} className="list-row">
-              <Icon name={q.kind === "question" ? "chat" : "notes"} size={15} />
-              <span className="list-title">{q.question ?? q.title}</span>
+              <Icon name={q.kind === "question" ? "chat" : q.kind === "research" ? "beaker" : "notes"} size={15} />
+              <span className="list-title">{q.kind === "research" ? `Research: ${q.request}` : q.question ?? q.title}</span>
               <span className="list-meta">{fmtWhen(q.captured)}</span>
               <button className="btn btn-sm btn-ghost" onClick={() => removeQueued(q.id)}>Remove</button>
             </li>

@@ -31,22 +31,24 @@ LEVEL_WORDS = {
 _LEVEL_RE = re.compile(r"\b(advanced[- ]undergraduate|introductory|intro|beginner|basic|foundational|undergraduate|"
                        r"college|postgraduate|graduate|masters|phd|research|specialist|expert)[- ]level\b|"
                        r"\bat (an? )?(introductory|undergraduate|graduate|research) level\b", re.I)
+# "please", "I want to", "can you", "help me" before the verb that says what kind of task it is
+_ASK = r"^\s*(?:please\s+|i\s+(?:want|would like|'d like|need)\s+(?:you\s+)?to\s+|help me\s+|(?:can|could|would) you\s+)*"
 KIND_PATTERNS = [
-    ("monitor", re.compile(r"^\s*(please\s+)?(monitor|track|watch|follow|keep (me )?(up to date|updated|an eye)|"
+    ("monitor", re.compile(_ASK + r"(monitor|track|watch|follow|keep (me )?(up to date|updated|an eye)|"
                            r"alert me|notify me)\b", re.I)),
-    ("learn", re.compile(r"^\s*(please\s+)?(learn|study|teach (me|yourself)|build (a |an )?(\w+ )?understanding|"
+    ("learn", re.compile(_ASK + r"(learn|study|teach (me|yourself)|build (a |an )?(\w+ )?understanding|"
                          r"get (up to speed|familiar)|master|cover)\b", re.I)),
     ("gaps", re.compile(r"\b(unanswered|open|unresolved|outstanding) (scientific )?questions?\b|\bknowledge gaps?\b|"
                         r"\b(what|which) (is|are|remains?) (still )?unknown\b", re.I)),
     ("contradictions", re.compile(r"\bcontradict\w*|\bconflicting (evidence|findings|results|data)|\bdisagree\w*|"
                                   r"\binconsisten(t|cies|cy)\b", re.I)),
-    ("verify", re.compile(r"^\s*(please\s+)?(verify|fact[- ]check|audit|check) (the |my )?(claims?|notes?|sources?|"
+    ("verify", re.compile(_ASK + r"(verify|fact[- ]check|audit|check) (the |my )?(claims?|notes?|sources?|"
                           r"citations?|facts?)\b", re.I)),
-    ("investigate", re.compile(r"^\s*(please\s+)?(investigate|explore|research|look into|review|survey|examine|"
+    ("investigate", re.compile(_ASK + r"(investigate|explore|research|look into|review|survey|examine|"
                                r"analy[sz]e|assess|evaluate|dig into)\b|\b(recent|latest|current|new) (developments?|"
                                r"advances?|research|evidence|progress|findings)\b|\bliterature review\b", re.I)),
 ]
-_LEAD = re.compile(r"^\s*(please\s+)?(monitor|track|watch|follow|keep (me )?(up to date|updated) (on|with)|"
+_LEAD = re.compile(_ASK + r"(monitor|track|watch|follow|keep (me )?(up to date|updated) (on|with)|"
                    r"keep an eye on|alert me (about|to)|notify me (about|of)|learn( about)?|study|teach (me|yourself)"
                    r"( about)?|build (a |an )?(\w+ )?understanding of|get (up to speed|familiar) (on|with)|master|"
                    r"cover|investigate|explore|research|look into|review|survey|examine|analy[sz]e|assess|evaluate|"

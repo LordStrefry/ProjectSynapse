@@ -78,6 +78,23 @@ def test_requests_are_classified_queued_and_survive_a_restart(app, noc):
         again.db.close()
 
 
+def test_polite_requests_are_classified_by_their_verb():
+    from synapse_os.nocturne.planner import _LEAD, classify
+
+    assert classify("I want to learn undergraduate biochemistry") == "learn"
+    assert classify("Can you investigate dengue vaccine trials") == "investigate"
+    assert classify("Please monitor antimicrobial resistance papers") == "monitor"
+    assert classify("Help me study organic chemistry") == "learn"
+    assert classify("What causes severe dengue?") == "question"
+    assert _LEAD.sub("", "I would like you to study enzyme kinetics") == "enzyme kinetics"
+
+
+def test_cancelled_tasks_do_not_count_as_finished(noc):
+    task = noc.submit("Learn undergraduate biochemistry")["task"]
+    noc.action(task["id"], "cancel")
+    assert noc.daily_usage()["tasks_finished"] == 0
+
+
 def test_the_same_request_is_not_queued_twice(noc):
     first = noc.submit("Learn undergraduate biochemistry")
     second = noc.submit("learn   Biochemistry, undergraduate")

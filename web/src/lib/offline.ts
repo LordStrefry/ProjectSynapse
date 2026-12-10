@@ -4,7 +4,8 @@ import { get, post } from "./api";
 
 /**
  * The phone's offline copy, kept in this browser's IndexedDB: recently updated notes (never Restricted or
- * Academic Confidential ones) and a queue of questions and notes written while the desktop was unreachable.
+ * Academic Confidential ones) and a queue of questions, research requests and notes written while the desktop was
+ * unreachable.
  * The queue is sent to POST /api/offline/sync when SYNAPSE is reachable again.
  */
 const store = typeof indexedDB === "undefined" ? undefined : createStore("synapse-offline", "kv");
@@ -14,7 +15,7 @@ const REFRESH_MS = 30 * 60 * 1000;
 
 export interface QueueItem {
   id: string;
-  kind: "question" | "note";
+  kind: "question" | "note" | "research";
   captured: string;
   question?: string;
   private?: boolean;
@@ -23,6 +24,11 @@ export interface QueueItem {
   title?: string;
   body?: string;
   type?: string;
+  // research requests: queued in NOCTURNE when they arrive (``when`` defaults to tonight's research window)
+  request?: string;
+  when?: string;
+  task_kind?: string;
+  level?: string;
 }
 
 export interface SyncResult {

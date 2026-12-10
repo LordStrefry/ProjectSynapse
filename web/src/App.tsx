@@ -14,6 +14,8 @@ import { Discover } from "./views/Discover";
 import { Ingest } from "./views/Ingest";
 import { NewNote, NoteView, Notes } from "./views/Notes";
 import { Pairing } from "./views/Pairing";
+import { Research } from "./views/Research";
+import { Review } from "./views/Review";
 import { Settings } from "./views/Settings";
 import { pairCodeFromHash } from "./lib/pairing";
 
@@ -39,6 +41,8 @@ const NAV: { to: string; icon: IconName; label: string; short?: string }[] = [
   { to: "/chat", icon: "chat", label: "Ask SYNAPSE", short: "Ask" },
   { to: "/notes", icon: "notes", label: "Notes" },
   { to: "/graph", icon: "graph", label: "Knowledge graph", short: "Graph" },
+  { to: "/research", icon: "beaker", label: "Research queue", short: "Research" },
+  { to: "/review", icon: "check", label: "Review center", short: "Review" },
   { to: "/discover", icon: "discover", label: "Discoveries" },
   { to: "/ingest", icon: "upload", label: "Add documents" },
   { to: "/settings", icon: "settings", label: "Settings" },
@@ -162,10 +166,10 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offline]);
 
-  // Keyboard: Ctrl/Cmd+K palette; "g" then a letter to jump (g h, g c, g n, g g, g d, g u, g s).
+  // Keyboard: Ctrl/Cmd+K palette; "g" then a letter to jump (g h, g c, g n, g g, g r, g v, g d, g u, g s).
   useEffect(() => {
     let g = 0;
-    const jump: Record<string, string> = { h: "/", c: "/chat", n: "/notes", g: "/graph", d: "/discover", u: "/ingest", s: "/settings" };
+    const jump: Record<string, string> = { h: "/", c: "/chat", n: "/notes", g: "/graph", r: "/research", v: "/review", d: "/discover", u: "/ingest", s: "/settings" };
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -200,6 +204,8 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
         <Graph offline={unreachable} />
       </Suspense>
     );
+  else if (path === "/research") view = <Research offline={unreachable} />;
+  else if (path === "/review") view = <Review offline={unreachable} />;
   else if (path === "/discover") view = <Discover offline={unreachable} />;
   else if (path === "/ingest") view = <Ingest offline={unreachable} />;
   else if (path === "/settings") view = <Settings device={device} offline={unreachable} />;
@@ -263,7 +269,7 @@ function Shell({ device, offline, onReconnect }: { device: Device | null; offlin
             <span>{n.short ?? n.label}</span>
           </Link>
         ))}
-        <button className={"tab" + (["/discover", "/ingest", "/settings"].some(active) ? " active" : "")} onClick={() => setPalette(true)}>
+        <button className={"tab" + (["/research", "/review", "/discover", "/ingest", "/settings"].some(active) ? " active" : "")} onClick={() => setPalette(true)}>
           <Icon name="menu" size={20} />
           <span>More</span>
         </button>

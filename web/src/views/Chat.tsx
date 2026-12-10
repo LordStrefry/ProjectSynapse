@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../components/Icon";
+import { CortexPanel, mergeStep, type CortexStep } from "../components/Cortex";
 import { Markdown } from "../components/Markdown";
 import { Empty, Spinner, Status, Toggle, TypeBadge, toast } from "../components/ui";
 import { ApiError, api, errorText, get, post, qs } from "../lib/api";
@@ -31,6 +32,7 @@ interface Turn {
   error?: string;
   queued?: boolean;
   agent?: string;
+  cortexSteps?: CortexStep[];
 }
 
 interface Options {
@@ -39,7 +41,15 @@ interface Options {
   level: string;
   research: "auto" | "on" | "off";
   private: boolean;
+  reasoning?: "auto" | "quick" | "standard" | "deep";
 }
+
+const DEPTHS = [
+  ["auto", "Automatic", "SYNAPSE chooses: quick for simple questions, standard or deep for scientific ones"],
+  ["quick", "Quick (no appraisal)", "Answer from your notes and sources, without the appraisal steps"],
+  ["standard", "Standard appraisal", "Appraise study quality, check the numbers and record open questions"],
+  ["deep", "Deep appraisal", "Every CORTEX step, including a search for contradicting evidence and claim checks"],
+] as const;
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -57,7 +67,7 @@ function fromStored(m: any): Turn {
     result: {
       answer: m.content, sources: meta.sources ?? [], notes_used: meta.notes_used ?? [], provider: meta.attribution,
       follow_ups: meta.follow_ups ?? [], knowledge: meta.knowledge, segment_stats: meta.segments, memory_suggestions: [],
-      mode: meta.mode ? { key: meta.mode, label: humanize(meta.mode) } : null, created: m.created,
+      mode: meta.mode ? { key: meta.mode, label: humanize(meta.mode) } : null, created: m.created, cortex: meta.cortex,
     },
   };
 }
@@ -139,6 +149,7 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
           {
             question: q, conversation_id: cidRef.current, agent: o.agent, mode: o.mode || undefined, level: o.level || undefined,
             private: o.private, research: o.research === "auto" ? null : o.research === "on",
+            reasoning: o.reasoning && o.reasoning !== "auto" ? o.reasoning : undefined,
           },
           (kind, data) => {
             if (kind === "token") {
@@ -159,6 +170,7 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
             else if (kind === "briefing") update(aid, (t) => ({ ...t, briefing: data }));
             else if (kind === "calculators") update(aid, (t) => ({ ...t, calculators: data.calculators }));
             else if (kind === "provider") update(aid, (t) => ({ ...t, planned: data.planned }));
+            else if (kind === "cortex-step") update(aid, (t) => ({ ...t, cortexSteps: mergeStep(t.cortexSteps, data) }));
             else if (kind === "conversation" && data.conversation?.id) {
               cidRef.current = data.conversation.id;
               setCid(data.conversation.id);
@@ -398,6 +410,8 @@ function AssistantTurn({ turn, agents, onAsk }: { turn: Turn; agents: any[]; onA
             {turn.error}
           </div>
         )}
+
+        <CortexPanel cortex={r?.cortex} live={turn.cortexSteps} streaming={turn.streaming} />
 
         {r && <AnswerDetails turn={turn} onAsk={onAsk} />}
       </div>
@@ -682,6 +696,17 @@ function Composer(props: {
             {(modes?.levels ?? []).map((l: string) => (
               <option key={l} value={l}>
                 {humanize(l)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Appraisal</span>
+          <select value={opts.reasoning ?? "auto"} onChange={(e) => set({ reasoning: e.target.value as Options["reasoning"] })}
+            title="How thoroughly CORTEX appraises the evidence behind an answer">
+            {DEPTHS.map(([k, label, hint]) => (
+              <option key={k} value={k} title={hint}>
+                {label}
               </option>
             ))}
           </select>

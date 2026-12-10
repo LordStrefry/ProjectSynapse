@@ -22,7 +22,8 @@ from ..util import iso, new_id, parse_iso, truncate, utcnow
 from . import planner
 from .gaps import GapService
 from .gates import Sensors, evaluate, next_window_start
-from .store import (ACTIVE, DEFAULT_QUEUE, KINDS, QUEUES, TERMINAL, TaskError, TaskStore, dedupe_key, next_run)
+from .store import (ACTIVE, DEFAULT_QUEUE, KINDS, QUEUES, SUCCESS, TaskError, TaskStore, dedupe_key,
+                    next_run)
 
 log = logging.getLogger(__name__)
 
@@ -241,8 +242,9 @@ class Nocturne:
         db = self.app.db
         requests = db.scalar("SELECT COUNT(*) FROM transmissions WHERE channel = 'research' AND ts >= ? AND allowed = 1",
                              (start,)) or 0
+        # finished means it did its work (completed or flagged), not that it was cancelled or failed
         finished = db.scalar(f"SELECT COUNT(*) FROM research_tasks WHERE finished >= ? AND state IN "
-                             f"({','.join('?' * len(TERMINAL))})", (start, *TERMINAL)) or 0
+                             f"({','.join('?' * len(SUCCESS))})", (start, *SUCCESS)) or 0
         notes = 0
         for row in db.query("SELECT usage FROM research_tasks WHERE last_run >= ?", (start,)):
             from ..util import loads
