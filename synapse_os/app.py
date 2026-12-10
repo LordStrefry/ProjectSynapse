@@ -57,6 +57,24 @@ class Synapse:
                            default_privacy=self.config.privacy.default_privacy)
 
     @cached_property
+    def secrets(self):
+        from .secrets import SecretStore
+
+        return SecretStore(self.paths)
+
+    @cached_property
+    def sentinel(self):
+        from .sentinel import Sentinel
+
+        return Sentinel(self.db, self.config)
+
+    @cached_property
+    def ai(self):
+        from .ai import AIRouter
+
+        return AIRouter(self.config, self.sentinel, self.secrets.get)
+
+    @cached_property
     def search(self):
         from .search import SearchService
 
@@ -65,6 +83,18 @@ class Synapse:
     # ------------------------------------------------------------------ lifecycle
     def save_config(self) -> None:
         save_config(self.paths, self.config)
+
+    def apply_config(self, config: SynapseConfig, *, persist: bool = True) -> None:
+        """Switch to a new configuration and propagate it to running services."""
+        self.config = config
+        if persist:
+            self.save_config()
+        if "sentinel" in self.__dict__:
+            self.sentinel.config = config
+        if "ai" in self.__dict__:
+            self.ai.reload(config)
+        if "search" in self.__dict__:
+            self.search.reload_config(config)
 
     def init_vault(self) -> list[str]:
         created = bootstrap_vault(self.config.vault_path)

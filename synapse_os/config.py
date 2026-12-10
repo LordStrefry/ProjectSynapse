@@ -89,6 +89,9 @@ class OpenAICompatConfig(BaseModel):
     model: str = ""
     api_key_secret: str = ""  # name of a secret in the secret store (never the key itself)
     timeout_seconds: float = 180.0
+    # A server that is not on this computer/LAN is assumed to bill per token (and is blocked in
+    # zero-cost mode) unless you declare it free here.
+    remote_is_free: bool = False
 
 
 class ClaudeCodeConfig(BaseModel):
@@ -98,6 +101,9 @@ class ClaudeCodeConfig(BaseModel):
     command: str = "claude"
     model: str = ""  # empty = your Claude Code default; aliases like "sonnet" or "opus" work
     timeout_seconds: float = 300.0
+    # SYNAPSE only treats Claude Code as cost-free when `claude auth status` reports a Claude
+    # subscription login. Set this only if your subscription login is reported in an unrecognised way.
+    trust_unrecognised_login: bool = False
 
 
 class AnthropicAPIConfig(BaseModel):
@@ -108,7 +114,6 @@ class AnthropicAPIConfig(BaseModel):
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_tokens: int = 8000
     api_key_secret: str = "anthropic_api_key"
-    server_side_fallbacks: bool = True
 
 
 class RoutingConfig(BaseModel):
