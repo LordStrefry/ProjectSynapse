@@ -22,13 +22,15 @@ from ..sentinel import injection_score, scan_sensitive
 from ..util import iso, new_id, normalize_name, parse_iso, truncate, utcnow
 from . import planner
 from .gaps import GapService
+from .gates import QUEUES as QUEUE_LABELS
 from .gates import Sensors, evaluate, next_window_start
 from .store import (ACTIVE, DEFAULT_QUEUE, KINDS, QUEUES, SUCCESS, TaskError, TaskStore, dedupe_key,
                     next_run)
 
 log = logging.getLogger(__name__)
 
-PRIORITY = {"interactive": 80, "deep": 50, "background": 40}
+PRIORITY = {"interactive": 80, "deep": 50, "ingest": 45, "background": 40}
+IMPORT_MINUTES = 100_000  # an import is limited by its size, not by a research time budget
 AUTO_ORIGINS = ("gap", "curriculum", "system")
 
 
@@ -153,6 +155,23 @@ class Nocturne:
         self._wake.set()
         return {"task": task, "duplicate": False, "note": note}
 
+    def submit_import(self, doc: dict, *, origin: str = "user", when: str | None = None, run_now: bool = False,
+                      rerun: bool = False) -> dict:
+        """Queue the import of a library document (``library/importer.py``). It uses the document-import queue, no
+        outside service and no model; ``doc`` is the library's row. Returns the task."""
+        scheduled = self.resolve_when(when)
+        name = doc.get("title") or doc.get("original_name") or "document"
+        budget = {**self.budget(), "max_minutes": IMPORT_MINUTES, "max_requests": 0, "max_model_calls": 0,
+                  "local_only": True}
+        task = self.store.insert(
+            title=f"Import: {truncate(name, 150)}", request=f"Import the document {truncate(name, 200)} ({doc['id']})",
+            kind="import", queue="ingest", priority=PRIORITY["ingest"], origin=origin if origin in ("user", "phone", "system")
+            else "user", privacy=doc.get("privacy") or "private", budget=budget, scheduled_for=scheduled,
+            max_attempts=max(self.cfg.max_attempts, 3), origin_ref=doc["id"],
+            key=f"import:{doc['id']}:{new_id('r', 4)}" if rerun else f"import:{doc['id']}", force=run_now)
+        self._wake.set()
+        return task
+
     def subtask(self, parent: dict, request: str, *, kind: str, origin: str, queue: str | None = None,
                 mode: str | None = None, level: str | None = None,
                 origin_ref: str | None = None) -> tuple[dict | None, str]:
@@ -270,7 +289,7 @@ class Nocturne:
 
     def gate(self, queue: str, *, force: bool = False) -> dict:
         verdict = evaluate(self.cfg, queue, self.sensors.read(), force=force)
-        if queue != "interactive" and not force:
+        if queue not in ("interactive", "ingest") and not force:
             usage = self.daily_usage()
             if usage["requests"] >= self.cfg.max_requests_per_day:
                 verdict["reasons"].append({"check": "daily-requests", "ok": False,
@@ -337,7 +356,9 @@ class Nocturne:
                 f"Finished with {len(important)} finding(s) for your review" if important else "Finished")
             store.set_state(ctx.id, state, message, only_from=allowed_from, result=result, progress=1.0)
             final = state
-        if task["parent_id"] is None:
+        if task["kind"] == "import":
+            pass  # an import is not research: it has no report (the book's note says what was imported)
+        elif task["parent_id"] is None:
             try:
                 write_report(self, ctx.id, checkpoint=ctx.checkpoint, partial=partial)
             except Exception:  # noqa: BLE001 - the report is a convenience; the task records are complete
@@ -439,8 +460,10 @@ class Nocturne:
             idle_rounds = 0 if progressed else idle_rounds + 1
         return ran
 
-    def start(self, stop: threading.Event | None = None, poll: float = 5.0) -> bool:
-        """Start the scheduler threads, unless another SYNAPSE process on this computer runs them already."""
+    def start(self, stop: threading.Event | None = None, poll: float = 5.0, queues: tuple[str, ...] | None = None
+              ) -> bool:
+        """Start the scheduler threads, unless another SYNAPSE process on this computer runs them already.
+        ``queues`` limits them to some queues (with research switched off, document imports still run)."""
         if self._threads:
             return True
         lock = ProcessLock(self.app.paths.run_dir / "nocturne-scheduler.lock")
@@ -456,7 +479,7 @@ class Nocturne:
         def worker(queue: str) -> None:
             while not self._stop.is_set():
                 try:
-                    if not self.cfg.enabled:
+                    if not self.cfg.enabled and queue != "ingest":
                         self._wake.wait(poll)
                         self._wake.clear()
                         continue
@@ -468,7 +491,7 @@ class Nocturne:
                     self._wake.wait(poll)
                     self._wake.clear()
 
-        for queue in QUEUES:
+        for queue in queues or QUEUES:
             thread = threading.Thread(target=worker, args=(queue,), name=f"synapse-research-{queue}", daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -496,9 +519,7 @@ class Nocturne:
             "window": {"start": cfg.window_start, "end": cfg.window_end, "days": cfg.days},
             "scheduler": "running" if here else ("running in another SYNAPSE process" if elsewhere else "stopped"),
             "running": dict(self._running),
-            "queues": {q: {"gate": self.gate(q), "label": {"interactive": "Interactive",
-                                                           "background": "Background learning",
-                                                           "deep": "Deep research"}[q]} for q in QUEUES},
+            "queues": {q: {"gate": self.gate(q), "label": QUEUE_LABELS[q]} for q in QUEUES},
             "sensors": reading.as_dict(),
             "counts": self.store.counts(),
             "today": self.daily_usage(),

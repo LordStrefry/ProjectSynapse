@@ -484,7 +484,8 @@ def test_task_api(app, noc, tmp_path):
     detail = client.get(f"/api/tasks/{task_id}", headers=headers).json()["task"]
     assert [e["kind"] for e in detail["events"]][:1] == ["created"]
     status = client.get("/api/nocturne/status", headers=headers).json()
-    assert set(status["queues"]) == {"interactive", "background", "deep"} and "limits" in status
+    # three research queues plus the document-import queue (a fourth, so a long book never delays research)
+    assert set(status["queues"]) == {"interactive", "background", "deep", "ingest"} and "limits" in status
     assert client.post("/api/tasks", json={"request": "Patient MRN: 12345678 dengue"},
                        headers=headers).status_code == 400
     reader = {**pair(client, scopes=["read"]), **CSRF}

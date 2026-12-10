@@ -27,7 +27,8 @@ from datetime import datetime, timedelta
 
 log = logging.getLogger(__name__)
 
-QUEUES = {"interactive": "Interactive", "background": "Background learning", "deep": "Deep research"}
+QUEUES = {"interactive": "Interactive", "background": "Background learning", "deep": "Deep research",
+          "ingest": "Document imports"}
 
 
 @dataclass
@@ -217,12 +218,17 @@ def evaluate(cfg, queue: str, reading: Reading, *, now: datetime | None = None, 
     def add(check: str, ok: bool, detail: str) -> None:
         checks.append({"check": check, "ok": ok, "detail": detail})
 
-    if not cfg.enabled:
+    # Document imports are your own request and use no outside service, so they do not depend on the research
+    # queue being switched on, and (unless you chose otherwise) not on the research window, power or idleness. The
+    # computer's own use below (full-screen games, processor, memory, graphics) still comes first.
+    imports_free = queue == "ingest" and not getattr(cfg, "imports_follow_schedule", False)
+    if not cfg.enabled and queue != "ingest":
         add("enabled", False, "the research queue is switched off")
         return {"ok": False, "reasons": checks}
-    interactive = queue == "interactive" or force  # not bound to the schedule window, power or idleness
+    interactive = queue == "interactive" or imports_free or force  # not bound to the schedule window, power or idleness
     if interactive:
-        add("schedule", True, "runs as soon as possible" if queue == "interactive" else "you chose Run now")
+        add("schedule", True, "runs as soon as possible" if queue == "interactive" else
+            "document imports run whenever the computer is free" if imports_free else "you chose Run now")
     else:
         ok, why = schedule_allows(cfg, now)
         add("schedule", ok, why)

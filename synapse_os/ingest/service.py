@@ -454,6 +454,9 @@ class IngestService:
             raise LookupError(ingest_id)
         if not row["note_id"] or not self.db.one("SELECT 1 FROM notes WHERE id = ?", (row["note_id"],)):
             raise IngestError("The note made from this file no longer exists; upload the file again instead.")
+        if (row["stored_path"] or "").startswith("libdoc:"):
+            raise IngestError("This book is in the document library. Use Re-read on the Library screen, or "
+                              "`synapse library reread`, to read it again.")
         data = self._read_original(row["stored_path"])
         if data is None:
             raise IngestError("The original file is no longer available, so it cannot be reprocessed.")
@@ -491,7 +494,9 @@ class IngestService:
         for row in self.db.query("SELECT * FROM ingested_files WHERE note_id = ?", (note_id,)):
             stored = row["stored_path"] or ""
             try:
-                if stored.startswith("vault:"):
+                if stored.startswith("libdoc:"):
+                    messages.extend(self.app.library.forget_document(stored[7:], permanent=permanent))
+                elif stored.startswith("vault:"):
                     rel = stored[6:]
                     if self.app.fs.exists(rel):
                         self.app.fs.delete_to_trash(rel, actor="user")
@@ -1498,6 +1503,8 @@ def _display_stored(stored: str) -> str:
         return stored[6:]
     if stored.startswith("home:"):
         return "SYNAPSE data folder › " + stored[5:]
+    if stored.startswith("libdoc:"):
+        return "SYNAPSE document library"
     return stored
 
 

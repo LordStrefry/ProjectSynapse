@@ -14,7 +14,8 @@ from ..util import truncate
 
 log = logging.getLogger(__name__)
 
-QUEUE_LABELS = {"interactive": "interactive", "background": "background learning", "deep": "deep research"}
+QUEUE_LABELS = {"interactive": "interactive", "background": "background learning", "deep": "deep research",
+                "ingest": "document import"}
 ORIGIN_LABELS = {"user": "you", "phone": "you (from your phone)", "gap": "SYNAPSE (a knowledge gap)",
                  "curriculum": "SYNAPSE (a curriculum)", "monitor": "SYNAPSE (monitoring)", "system": "SYNAPSE",
                  "subtask": "a parent task"}

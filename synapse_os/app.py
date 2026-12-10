@@ -124,6 +124,13 @@ class Synapse:
         return IngestService(self)
 
     @cached_property
+    def library(self):
+        """Large documents (textbooks), imported in the background and searchable by page."""
+        from .library.service import LibraryService
+
+        return LibraryService(self)
+
+    @cached_property
     def backups(self):
         from .backup import BackupService
 
@@ -280,4 +287,6 @@ class Synapse:
             self.nocturne.stop()
         if "jobs" in self.__dict__:
             self.jobs.shutdown()
+        if "library" in self.__dict__:
+            self.library.close()
         self.db.close()

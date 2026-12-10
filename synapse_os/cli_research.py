@@ -6,6 +6,7 @@ import json
 import sys
 
 from .cli_extra import _app
+from .nocturne.store import QUEUES
 
 SYMBOL = {"queued": "·", "awaiting-approval": "?", "paused": "‖", "monitoring": "↻", "waiting": "…",
           "planning": "▶", "retrieving": "▶", "processing": "▶", "analyzing": "▶", "verifying": "▶",
@@ -142,7 +143,7 @@ def cmd_research(args) -> int:
     app = _app(args)
     try:
         if args.action == "run":
-            queues = tuple(args.queue) if args.queue else ("interactive", "background", "deep")
+            queues = tuple(args.queue) if args.queue else QUEUES
             ran = app.nocturne.run_pending(queues=queues, max_tasks=args.max, respect_gates=not args.ignore_limits)
             if not ran:
                 status = app.nocturne.status()
@@ -268,7 +269,7 @@ def register(sub) -> None:
     p.add_argument("ids", nargs="*", help="task id(s), or the request text for 'add'")
     p.add_argument("--kind", choices=["question", "investigate", "learn", "monitor", "gaps", "contradictions",
                                       "verify"], help="kind of task (guessed from the text if left out)")
-    p.add_argument("--queue", choices=["interactive", "background", "deep"])
+    p.add_argument("--queue", choices=list(QUEUES))
     p.add_argument("--when", help="now (default), tonight, or an ISO date and time")
     p.add_argument("--level", choices=["introductory", "undergraduate", "advanced-undergraduate", "graduate",
                                        "research"])
@@ -291,7 +292,7 @@ def register(sub) -> None:
 
     p = sub.add_parser("research", help="run due research tasks now, or list knowledge gaps")
     p.add_argument("action", choices=["run", "gaps"])
-    p.add_argument("--queue", action="append", choices=["interactive", "background", "deep"])
+    p.add_argument("--queue", action="append", choices=list(QUEUES))
     p.add_argument("--max", type=int, default=20, help="run at most this many tasks")
     p.add_argument("--ignore-limits", action="store_true",
                    help="run even outside the schedule or while the computer is busy (budgets still apply)")

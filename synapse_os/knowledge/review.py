@@ -36,6 +36,8 @@ REVIEW_KINDS = {
     "interdisciplinary-opportunity": "Interdisciplinary research opportunity",
     "approval-required": "Needs your approval",
     "research-failure": "Research task failed",
+    "import-quality": "Pages that could not be read",
+    "import-failure": "Document could not be imported",
 }
 
 # Where each kind is shown in the review center, and how prominent it is by default.
@@ -69,6 +71,8 @@ KIND_DEFAULTS: dict[str, tuple[str, str]] = {
     "interdisciplinary-opportunity": ("discovery", "low"),
     "approval-required": ("approval", "important"),
     "research-failure": ("system", "normal"),
+    "import-quality": ("system", "normal"),
+    "import-failure": ("system", "important"),
 }
 SEVERITIES = ("important", "normal", "low")
 

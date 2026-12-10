@@ -69,11 +69,12 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
     threads.append(_loop("discoveries", 1800.0, stop, discoveries))
     # Run one embedding pass soon after startup.
     threading.Timer(1.0, lambda: (not stop.is_set()) and _safe(embed)).start()
-    if app.config.nocturne.enabled:
-        try:
-            app.nocturne.start(stop)
-        except Exception:  # pragma: no cover - the server runs without the research queue
-            log.exception("the research queue could not start")
+    try:
+        # Document imports are not research: they run even when the research queue is switched off.
+        app.nocturne.start(stop, queues=None if app.config.nocturne.enabled else ("ingest",))
+        threading.Timer(2.0, lambda: (not stop.is_set()) and _safe(app.library.recover)).start()
+    except Exception:  # pragma: no cover - the server runs without the research queue
+        log.exception("the research queue could not start")
     return threads
 
 

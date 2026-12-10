@@ -196,6 +196,8 @@ class NocturneConfig(BaseModel):
     idle_minutes: int = Field(default=10, ge=1, le=240)
     only_on_ac_power: bool = True
     pause_when_fullscreen: bool = True  # full-screen games and presentations (Windows)
+    # Document imports (the "ingest" queue) run whenever the computer allows, not only in the research window.
+    imports_follow_schedule: bool = False
     max_cpu_percent: int = Field(default=70, ge=10, le=100)
     max_memory_percent: int = Field(default=85, ge=20, le=100)
     max_gpu_percent: int = Field(default=40, ge=0, le=100)
@@ -246,6 +248,32 @@ class IngestConfig(BaseModel):
     analyze_later: bool = True            # queue the slower pass as a background research task
 
 
+class LibraryConfig(BaseModel):
+    """Large documents (textbooks, long reports, book-length PDFs and EPUBs).
+
+    They are uploaded in resumable pieces or imported from a folder on this computer, then read a few pages at a
+    time by a separate low-priority process in the document-import queue, so SYNAPSE stays responsive. Their pages
+    are searchable one by one with their original page numbers; the vault gets one note per book with its details,
+    contents and how to cite it, not a copy of the full text.
+    """
+    large_file_mb: int = Field(default=32, ge=1, le=200)       # PDFs and EPUBs larger than this go to the library
+    large_pages: int = Field(default=300, ge=20, le=5000)      # ... and PDFs with more pages than this
+    max_document_gb: float = Field(default=4.0, ge=0.1, le=64.0)
+    max_storage_gb: float = Field(default=250.0, ge=1.0, le=100000.0)  # originals SYNAPSE keeps, plus the page index
+    min_free_gb: float = Field(default=5.0, ge=0.5, le=1000.0)  # never fill the disk beyond this
+    chunk_mb: int = Field(default=8, ge=1, le=64)               # size of one upload piece
+    upload_expiry_days: int = Field(default=7, ge=1, le=60)     # unfinished uploads are removed after this
+    max_active_uploads: int = Field(default=4, ge=1, le=32)     # unfinished uploads per device
+    worker_memory_mb: int = Field(default=1024, ge=128, le=16384)  # the reading process is restarted above this
+    pages_per_step: int = Field(default=20, ge=1, le=200)       # pages read between checkpoints
+    step_timeout_s: int = Field(default=180, ge=10, le=3600)    # longest wait for one step
+    restart_worker_pages: int = Field(default=400, ge=20, le=100000)  # fresh reading process after this many pages
+    ocr_scanned_pages: bool = True       # pages without a text layer are read with Tesseract when it is installed
+    import_folders: list[str] = Field(default_factory=list)    # folders other devices may import from (admin only)
+    include_originals_in_backups: bool = False  # library originals are large; they stay in place by default
+    in_process: bool = False             # read in this process (tests; computers that cannot start a process)
+
+
 class LearningConfig(BaseModel):
     default_level: Literal["beginner", "undergraduate", "graduate", "professional", "specialist"] = "graduate"
 
@@ -276,6 +304,7 @@ class SynapseConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     ingest: IngestConfig = Field(default_factory=IngestConfig)
+    library: LibraryConfig = Field(default_factory=LibraryConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
