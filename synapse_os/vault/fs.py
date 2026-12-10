@@ -330,6 +330,27 @@ class VaultFS:
     def purge_history_for(self, rel_path: str) -> None:
         shutil.rmtree(self._history_key(self.validate_rel(rel_path)), ignore_errors=True)
 
+    def purge_trash_for(self, rel_path: str) -> int:
+        """Permanently remove trashed copies of one note (used by "forget permanently")."""
+        rel = self.validate_rel(rel_path)
+        removed = 0
+        if not self.trash_dir.exists():
+            return 0
+        for stamp in list(self.trash_dir.iterdir()):
+            target = stamp / rel
+            if target.is_file():
+                target.unlink()
+                origin = target.parent / (target.name + ".origin")
+                if origin.exists():
+                    origin.unlink()
+                removed += 1
+                # Remove now-empty folders inside this trash batch.
+                folder = target.parent
+                while folder != stamp.parent and folder.exists() and not any(folder.iterdir()):
+                    folder.rmdir()
+                    folder = folder.parent
+        return removed
+
     # ------------------------------------------------------------------ maintenance
     def cleanup_temp_files(self, older_than_seconds: float = 300) -> int:
         removed = 0

@@ -29,18 +29,19 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from ..agents.registry import get_agent
-from ..ai import AIRequest, ChatMessage
+from ..ai import AIRequest, AIResult, ChatMessage
 from ..config import PRIVACY_ORDER, privacy_rank
 from ..knowledge.classifier import classify
 from ..knowledge.extract import heuristic_extract, keyphrases, link_existing_notes, model_extract
 from ..knowledge.integrator import KnowledgeIntegrator, NoteChange, clean_title
+from ..knowledge.memory import PROFILE_ID, detect_memory_request
 from ..research.engine import MODES, content_terms, needs_external
 from ..research.http import private_scope
 from ..sentinel import scan_sensitive
 from ..util import dumps, iso, normalize_name, stable_id, truncate, utcnow
 from ..vault.markdown import NoteDocument, embeddable_markdown, link_target, wikilink
 from . import prompts
-from .citations import check_citations, to_vault_markdown
+from .citations import CitationReport, check_citations, segment, to_vault_markdown
 from .conversations import ConversationService
 
 log = logging.getLogger(__name__)
@@ -119,6 +120,7 @@ class _Run:
         self.knowledge: dict = {"conversation_note": None, "sources": [], "concepts": [], "claims_added": 0,
                                 "relations": [], "mentions": [], "review_items": 0, "extraction": None, "dropped": []}
         self.follow_ups: list[dict] = []
+        self.memory_suggestions: list[dict] = []
         self.withheld_private = 0
 
     # ------------------------------------------------------------------ events & tracing
@@ -152,6 +154,8 @@ class _Run:
     def execute(self) -> dict:
         self._interpret()
         self._conversation()
+        if self.memory_request is not None:
+            return self._memory_request_reply()
         self._plan_provider()
         self._retrieve()
         self._decide()
@@ -204,6 +208,9 @@ class _Run:
             self.warn("Your question appears to contain sensitive identifiers (" + ", ".join(blocking) + "). It was not "
                       "sent to external research services, and external AI providers are blocked unless you authorise it.")
         self.terms = content_terms(q)
+        self.memory_request = detect_memory_request(q)
+        if self.memory_request is not None:
+            detail += " · personal-memory request"
         self.end("interpret", "done", detail)
 
     def _conversation(self) -> None:
@@ -219,6 +226,39 @@ class _Run:
         self.user_message_id = conv_svc.add_message(self.cid, "user", self.q, agent=self.agent.key,
                                                     meta={"mode": self.mode.key, "level": self.level})
         self.emit("conversation", {"conversation": self.conv, "message_id": self.user_message_id})
+
+    # ------------------------------------------------------------------ "remember that ..."
+    def _memory_request_reply(self) -> dict:
+        """Personal memory is written only with explicit approval: propose it, save nothing yet."""
+        req = self.memory_request
+        reason = "personal-memory request: nothing is researched or saved until you approve"
+        for key in ("retrieve", "decide", "research", "synthesize", "verify", "extract", "integrate", "suggest"):
+            self.skip(key, reason)
+        self.do_research, self.research_reason = False, reason
+        try:
+            where = self.app.notes.get_row(PROFILE_ID)["path"]
+        except LookupError:
+            where = "07 - Personal/Profile.md"
+        if self.sensitive:
+            text = ("This looks like it contains sensitive identifiers, so SYNAPSE will not store it in personal "
+                    "memory. If it is not sensitive, rephrase it without the identifier.")
+        else:
+            self.memory_suggestions = [{**req, "note": where}]
+            text = (f"I can remember this in your Profile (`{where}`), under **{req['section']}**:\n\n"
+                    f"> {req['text']}\n\n"
+                    "Nothing has been saved yet: approve it to save it (you can edit the wording first). The Profile is "
+                    "a `private` note, so it stays on this computer and is not sent to external AI providers unless "
+                    "you change that. You can remove it at any time from Memory, or by deleting the line in Obsidian.")
+            if self.private:
+                text += ("\n\nThis is a private conversation: approving saves only this statement, nothing else "
+                         "from the conversation.")
+        self.ai_result = AIResult(text=text, provider="synapse", provider_label="SYNAPSE (no AI model involved)")
+        self.raw_answer = text
+        self.report = CitationReport(text=text, segments=segment(text))
+        self._record()
+        result = self._result()
+        self.emit("done", result)
+        return result
 
     # ------------------------------------------------------------------ provider planning
     def _plan_provider(self) -> None:
@@ -744,6 +784,7 @@ class _Run:
             "citations": {"sources": self.report.used_sources, "notes": self.report.used_notes,
                           "removed": self.report.removed, "unknown_identifiers": self.report.unknown_identifiers},
             "segments": self.report.stats(), "knowledge": self.knowledge, "follow_ups": self.follow_ups,
+            "memory_suggestions": self.memory_suggestions,
         }
         self.meta = meta
         self.assistant_message_id = self.a.conversations.add_message(
@@ -776,6 +817,7 @@ class _Run:
                          **(self.research_result.summary() if self.research_result else {})},
             "knowledge": self.knowledge,
             "follow_ups": self.follow_ups,
+            "memory_suggestions": self.memory_suggestions,
             "steps": [s.as_dict() for s in self.steps.values()],
             "warnings": self.warnings,
             "elapsed_ms": int((time.perf_counter() - self.started) * 1000),

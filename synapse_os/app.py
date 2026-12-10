@@ -81,6 +81,12 @@ class Synapse:
         return ResearchEngine(self)
 
     @cached_property
+    def memory(self):
+        from .knowledge.memory import MemoryService
+
+        return MemoryService(self)
+
+    @cached_property
     def assistant(self):
         from .assistant import Assistant
 

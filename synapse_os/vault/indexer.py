@@ -29,7 +29,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,63}$")
 _CONFLICT_NAME_RE = re.compile(r"(?i)(sync-conflict|conflicted copy|\(conflict\)|\bconflict \d|\.conflict)")
 CHUNK_TARGET = 1100
 # Bump when the layout of derived tables changes; startup then rebuilds them from the vault.
-DERIVED_VERSION = 2
+DERIVED_VERSION = 3
 
 
 @dataclass
@@ -420,14 +420,20 @@ class Indexer:
             rows.append((f"{note_id}:procedure", "procedural", note_id,
                          f"{parsed.title}: {text} {' '.join(strip_markdown(s) for s in steps[:12])}".strip()))
         elif note_type == "personal":
+            skip = _managed_lines(parsed)
             lines = parsed.body.split("\n")
             for i, line in enumerate(lines):
+                if i in skip:
+                    continue
                 m = re.match(r"^[-*+]\s+(?!\[[ xX]\])(.*?)(?:\s\^([A-Za-z0-9-]+))?\s*$", line)
                 if m and m.group(1).strip():
                     ref = m.group(2) or f"L{i}"
                     rows.append((f"{note_id}:{ref}", "personal", ref, strip_markdown(m.group(1))))
         elif note_type == "system" and fm.get("role") == "reflection-log":
+            skip = _managed_lines(parsed)
             for i, line in enumerate(parsed.body.split("\n")):
+                if i in skip:
+                    continue
                 m = re.match(r"^[-*+]\s+(.*)$", line)
                 if m and m.group(1).strip():
                     rows.append((f"{note_id}:L{i}", "reflective", f"L{i}", strip_markdown(m.group(1))))
@@ -544,3 +550,13 @@ def _norm_doi(value) -> str | None:
     text = str(value).strip()
     text = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", text, flags=re.I)
     return text.lower() or None
+
+
+def _managed_lines(parsed: ParsedNote) -> set[int]:
+    """Body line numbers inside SYNAPSE-managed bookkeeping sections (history, sources) - never memories."""
+    out: set[int] = set()
+    for sec in parsed.sections:
+        if sec.key in ("history", "sources") or sec.title.strip().lower() in ("history", "sources"):
+            out.update(range(sec.start, sec.end))
+    return out
+
