@@ -475,3 +475,36 @@ def test_task_api(app, noc, tmp_path):
     assert client.delete(f"/api/tasks/{task_id}", headers=headers).status_code == 200
     audit = [r["action"] for r in app.db.query("SELECT action FROM audit_log")]
     assert "task-submitted" in audit and "task-pause" in audit and "task-deleted" in audit
+
+
+# ---------------------------------------------------------------------------------------------- search quality
+def test_learning_plans_search_for_the_subject_not_for_teaching_it(app):
+    from synapse_os.nocturne import planner
+
+    plan = planner.plan(app, "Learn undergraduate-level biochemistry", kind="learn", use_model=False)
+    assert plan.level == "undergraduate" and plan.topic == "biochemistry"
+    for sub in plan.subquestions:
+        text = " ".join([sub["question"], *sub.get("queries", [])]).lower()
+        assert "undergraduate" not in text and "level" not in text, sub
+
+
+def test_monitoring_searches_titles_and_abstracts():
+    from synapse_os.research.connectors import EuropePMC
+
+    assert EuropePMC.title_abstract_query("recent developments in antimicrobial resistance research") == \
+        'TITLE_ABS:"antimicrobial resistance"'
+    long = EuropePMC.title_abstract_query("CRISPR base editing off-target effects in embryos")
+    assert long.count("TITLE_ABS:") == 6 and " AND " in long  # CRISPR, base, editing, off-target, effects, embryos
+
+
+def test_weak_gap_phrases_are_not_recorded(app, noc):
+    from synapse_os.nocturne.gaps import GapService
+
+    sources = " fc gamma receptor binds igg on monocytes "
+    assert GapService.plausible_topic("Fc-gamma receptor", sources)
+    assert not GapService.plausible_topic("Earlier research sessions", sources)
+    assert not GapService.plausible_topic("Molecular Biology majors", sources)
+    assert not GapService.plausible_topic("complement cascade", sources), "the sources never use this phrase"
+    answer = {"question": "q", "follow_ups": [{"kind": "gap", "title": "Explore: different undergraduate courses"}],
+              "knowledge": {}, "research": {}, "citations": {}}
+    assert noc.gaps.from_answer(answer, question="q")["vault"] == []

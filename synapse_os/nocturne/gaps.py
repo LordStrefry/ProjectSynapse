@@ -23,6 +23,15 @@ GAP_KINDS = {
     "open-question": "The literature says this is not yet known",
 }
 GAP_STATUSES = ("open", "queued", "investigating", "resolved", "dismissed")
+SHORT_LABELS = {"vault-gap": "no note on it yet", "literature-gap": "the sources read do not cover it well",
+                "open-question": "a source says it is not yet known"}
+# Words that make a phrase about the conversation or about teaching, not about a subject.
+META_WORDS = {"earlier", "previous", "different", "several", "various", "other", "session", "sessions", "course",
+              "courses", "major", "majors", "student", "students", "undergraduate", "graduate", "curriculum",
+              "learning", "outcomes", "level", "levels", "concept", "concepts", "terminology", "question",
+              "questions", "answer", "note", "notes", "study", "studies", "paper", "papers", "article", "articles",
+              "review", "reviews", "result", "results", "finding", "findings", "source", "sources", "research",
+              "author", "authors", "user", "synapse", "example", "examples", "important", "key", "main"}
 UNKNOWN = re.compile(
     r"\b(remains?|is|are|was|were|still) (still |largely |currently |as yet )?(unclear|unknown|uncertain|unresolved|"
     r"controversial|debated)\b"
@@ -31,6 +40,11 @@ UNKNOWN = re.compile(
     r"|\bfurther (research|studies|work|investigation|trials) (is|are) (needed|required|warranted)\b"
     r"|\b(little|limited) is known\b|\bknowledge gaps?\b|\bhas not (yet )?been (established|determined|studied|"
     r"investigated|elucidated)\b|\b(an )?open question\b", re.I)
+
+
+def _flat(text: str) -> str:
+    """Lower case, punctuation and hyphens as spaces: "Fc-gamma receptor's" and "Fc gamma receptor s" match."""
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
 def unknown_statements(text: str, limit: int = 3) -> list[str]:
@@ -130,19 +144,46 @@ class GapService:
         return self.get(gap_id)
 
     # ------------------------------------------------------------------ finding gaps in a research result
+    @staticmethod
+    def plausible_topic(topic: str, source_text: str = "") -> bool:
+        """A phrase worth recording as a gap: a subject (not words about the conversation or about teaching) that
+        the retrieved sources themselves use."""
+        words = [w.lower() for w in re.findall(r"[\w\-']+", topic)]
+        if not 1 <= len(words) <= 6 or len(topic) < 4:
+            return False
+        if any(w in META_WORDS for w in words):
+            return False
+        if source_text and f" {_flat(topic)} " not in source_text:
+            return False
+        return True
+
+    def _source_text(self, answer: dict) -> str:
+        """The titles and abstracts of the answer's sources, normalized for phrase look-ups."""
+        parts = []
+        for s in (answer.get("knowledge") or {}).get("sources") or []:
+            if not s.get("id"):
+                continue
+            row = self.db.one("SELECT s.abstract, n.title FROM sources s JOIN notes n ON n.id = s.note_id "
+                              "WHERE s.note_id = ?", (s["id"],))
+            if row is not None:
+                parts.append(f"{row['title']} {row['abstract'] or ''}")
+        return f" {_flat(' '.join(parts))} " if parts else ""
+
     def from_answer(self, answer: dict, *, question: str, task_id: str | None = None,
                     domain: str | None = None) -> dict:
         """Gaps found while answering one question. Returns {"vault": [...], "literature": [...], "open": [...]}."""
         found: dict[str, list[dict]] = {"vault": [], "literature": [], "open": []}
         note_id = ((answer.get("knowledge") or {}).get("conversation_note") or {}).get("id")
+        source_text = self._source_text(answer)
         for item in answer.get("follow_ups") or []:
             if item.get("kind") != "gap":
                 continue
             topic = re.sub(r"^explore:\s*", "", str(item.get("title") or ""), flags=re.I).strip()
-            if len(topic) < 3:
+            if not self.plausible_topic(topic, source_text):
                 continue
+            # Model-free gaps are keyphrases of the answer: a weak signal until they come up again.
             gap, created = self.record("vault-gap", topic, detail=f"Came up while researching: {truncate(question, 200)}",
-                                       domain=domain, relevance=0.5, origin_note=note_id, origin_task=task_id)
+                                       domain=domain, relevance=0.3, origin_note=note_id, origin_task=task_id)
             found["vault"].append({**gap, "new": created})
         research = answer.get("research") or {}
         cited = (answer.get("citations") or {}).get("sources") or []

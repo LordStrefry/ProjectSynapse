@@ -20,6 +20,7 @@ from .runner import Deferred, LimitReached, TaskContext
 log = logging.getLogger(__name__)
 
 CONTRADICTION_VERDICTS = {"disputed", "contradicted", "possible-contradiction", "verified-with-doubt"}
+FOLLOW_UP_RELEVANCE = 0.45
 STEP_STATES = {"retrieve": "retrieving", "research": "retrieving", "synthesize": "analyzing", "verify": "verifying",
                "extract": "processing", "integrate": "processing", "suggest": "analyzing"}
 
@@ -49,14 +50,14 @@ def note_title(ctx: TaskContext) -> str:
 
 
 def answer_question(ctx: TaskContext, question: str, *, mode: str, agent: str = "scholar",
-                    research: bool = True) -> dict:
+                    research: bool = True, queries: list[str] | None = None) -> dict:
     """Research a question and answer it through the normal pipeline, writing the findings into the vault."""
     app = ctx.app
     task = ctx.task
     mode = mode if mode in MODES else "standard"
     prefetched = None
     if research and MODES[mode].external:
-        prefetched = app.research.search(question, mode)
+        prefetched = app.research.search(question, mode, queries=[q for q in queries or [] if q][:3] or None)
         if prefetched.offline and ctx.requests.exhausted:
             raise LimitReached(f"it used all {ctx.requests.limit} of its outside requests")
         if prefetched.offline:
@@ -150,7 +151,8 @@ def record_gaps(ctx: TaskContext, answer: dict) -> dict:
             ctx.flag("open-question", gap["topic"], f"A source states this is not yet known: {ev.get('source', '')}",
                      data={"gap_id": gap["id"], "source_id": ev.get("source_id"), "quote": ev.get("quote")},
                      key=f"gap:{gap['id']}")
-    return {kind: [{"id": g["id"], "topic": g["topic"], "new": g["new"], "relevance": g["relevance"]} for g in items]
+    return {kind: [{"id": g["id"], "topic": g["topic"], "new": g["new"], "relevance": g["relevance"],
+                    "status": g["status"]} for g in items]
             for kind, items in found.items()}
 
 
@@ -162,7 +164,9 @@ def follow_up(ctx: TaskContext, gaps: dict) -> dict:
     if cfg.autonomy == "off":
         out["skipped"].append("automatic follow-up research is switched off")
         return out
-    candidates = sorted((g for g in gaps.get("vault", []) if g["new"]), key=lambda g: -g["relevance"])[:3]
+    # Only gaps with enough signal: found by a model, or seen again and again (a single keyphrase is too weak).
+    candidates = sorted((g for g in gaps.get("vault", []) if g["relevance"] >= FOLLOW_UP_RELEVANCE and
+                         g.get("status", "open") == "open"), key=lambda g: -g["relevance"])[:3]
     for gap in candidates:
         task, reason = service.subtask(ctx.task, f"What is {gap['topic']}?", kind="question", origin="gap",
                                        queue="background", mode="standard", origin_ref=gap["id"])
@@ -191,7 +195,8 @@ class QuestionHandler(Handler):
         task = ctx.task
         mode = task["mode"] or "standard"
         answer = ctx.stage("answer", "retrieving", "Searching your notes and the literature",
-                           lambda: answer_question(ctx, task["request"], mode=mode, agent=task["agent"] or "scholar"))
+                           lambda: answer_question(ctx, task["request"], mode=mode, agent=task["agent"] or "scholar",
+                                                   queries=ctx.checkpoint.get("queries")))
         ctx.progress(0.6)
         ctx.stage("verify", "verifying", "Checking the new claims against their sources",
                   lambda: verify_notes(ctx, answer["touched"]))
@@ -229,6 +234,8 @@ class DecomposeHandler(Handler):
                 if child is None:
                     skipped.append(f"{truncate(sub['question'], 100)}: {reason}")
                 else:
+                    if sub.get("queries"):  # search terms chosen by the plan (the question text may search badly)
+                        ctx.store.update(child["id"], checkpoint={**child["checkpoint"], "queries": sub["queries"]})
                     made.append(child["id"])
             return {"count": len(made), "ids": made, "skipped": skipped, "method": plan["method"]}
 

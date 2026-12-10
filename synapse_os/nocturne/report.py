@@ -106,8 +106,10 @@ def report_lines(service, root: dict, tasks: list[dict], checkpoint: dict, parti
     gaps = service.gaps.list(tasks=[t["id"] for t in tasks], status=None, limit=40)
     if gaps:
         lines += ["", "### Still unknown", ""]
+        from .gaps import SHORT_LABELS
+
         for gap in gaps:
-            lines.append(f"- {truncate(gap['topic'], 220)} ({gap['kind_label'][0].lower()}{gap['kind_label'][1:]})")
+            lines.append(f"- {truncate(gap['topic'], 220)} ({SHORT_LABELS.get(gap['kind'], gap['kind'])})")
     return lines
 
 

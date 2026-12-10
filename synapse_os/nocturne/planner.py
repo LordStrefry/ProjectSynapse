@@ -105,14 +105,19 @@ def topic_of(request: str) -> str:
 
 
 def _template_questions(kind: str, topic: str, level: str | None, recent: bool) -> list[dict]:
-    lvl = f" at {level.replace('-', ' ')} level" if level else ""
+    # The level shapes the explanation, not the search: "at undergraduate level" in a literature query finds papers
+    # about teaching the subject. Background questions search encyclopedic sources for the topic itself.
     if kind == "learn":
         return [
-            {"question": f"What are the foundational concepts and terminology of {topic}{lvl}?", "mode": "standard"},
-            {"question": f"What are the central principles, mechanisms or models in {topic}{lvl}?", "mode": "standard"},
-            {"question": f"Which prerequisite subjects does {topic} build on, and how?", "mode": "standard"},
-            {"question": f"What are important applications of {topic}?", "mode": "standard"},
-            {"question": f"What questions in {topic} remain open?", "mode": "standard"},
+            {"question": f"What are the foundational concepts and terminology of {topic}?", "mode": "quick",
+             "queries": [topic]},
+            {"question": f"What are the central principles, mechanisms and models of {topic}?", "mode": "standard",
+             "queries": [f"{topic} principles", f"{topic} mechanisms"]},
+            {"question": f"Which other subjects does {topic} build on?", "mode": "quick", "queries": [topic]},
+            {"question": f"What are important applications of {topic}?", "mode": "standard",
+             "queries": [f"{topic} applications"]},
+            {"question": f"What questions in {topic} remain open?", "mode": "deep",
+             "queries": [f"{topic} open questions", f"{topic} unresolved"]},
         ]
     questions = [
         {"question": f"What is the current evidence on {topic}?", "mode": "deep"},

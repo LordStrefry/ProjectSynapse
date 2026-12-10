@@ -80,16 +80,36 @@ class EuropePMC(Connector):
             purpose="literature search", summary=query)
         return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
 
+    MONITOR_FILLER = {"research", "recent", "new", "latest", "developments", "development", "studies", "study",
+                      "publications", "publication", "papers", "paper", "literature", "evidence", "findings",
+                      "advances", "progress", "update", "updates", "trends", "field", "topic", "involving",
+                      "concerning", "about", "on", "in", "of", "the", "a", "an", "and", "for", "to", "with"}
+
+    @classmethod
+    def title_abstract_query(cls, topic: str) -> str:
+        """A topic as a title-and-abstract search: a phrase for short topics, all words for longer ones.
+
+        Searching the full text (the default) matches any article that mentions the words anywhere, which for
+        monitoring brings in unrelated papers."""
+        words = [w for w in re.findall(r"[\w\-']+", topic) if w.lower() not in cls.MONITOR_FILLER]
+        if not words:
+            return topic
+        if len(words) <= 3:
+            return 'TITLE_ABS:"' + " ".join(words) + '"'
+        return " AND ".join(f"TITLE_ABS:{w}" for w in words[:8])
+
     def search_recent(self, query: str, since: str, limit: int = 25) -> list[SourceRecord]:
-        """Records on ``query`` first published on or after ``since`` (YYYY-MM-DD), newest first."""
+        """Records on ``query`` (in title or abstract) first published on or after ``since`` (YYYY-MM-DD)."""
         since = since[:10]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
             raise ValueError(f"since must be a date (YYYY-MM-DD), not {since!r}")
         today = utcnow().date().isoformat()
         data = self.client.get_json(f"{self.BASE}/search", params={
-            "query": f"({query}) AND FIRST_PDATE:[{since} TO {today}]", "format": "json", "resultType": "core",
+            "query": f"({self.title_abstract_query(query)}) AND FIRST_PDATE:[{since} TO {today}]", "format": "json",
+            "resultType": "core",
             "pageSize": max(1, min(limit, 100)), "sort": "P_PDATE_D desc"},
-            purpose="publication monitoring", summary=f"{query} (since {since})", ttl_hours=6)
+            purpose="publication monitoring", summary=f"{query} (since {since})", ttl_hours=6,
+            timeout=max(45.0, float(self.config.research.timeout_seconds)))  # date-sorted searches can be slow
         return self._stamp([self.parse(item) for item in data.get("resultList", {}).get("result", [])])
 
     @staticmethod
