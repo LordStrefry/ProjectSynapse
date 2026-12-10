@@ -350,8 +350,17 @@ class _Run:
                 it["why"] = ["project"]
         for note in bundle["notes"]:
             it = item_for(note["id"], note["title"], note["type"], note["path"], note.get("privacy"), note.get("status"))
-            texts = [p["text"] for p in note.get("passages") or []] or [note.get("snippet") or note.get("summary") or ""]
-            it["parts"].extend(truncate(t, 900) for t in texts if t)
+            found = note.get("passages") or []
+            plain = [p["text"] for p in found if not p.get("page_name")]
+            if not found:
+                plain = [note.get("snippet") or note.get("summary") or ""]
+            it["parts"].extend(truncate(t, 900) for t in plain if t)
+            for page in (p for p in found if p.get("page_name")):  # pages of an imported book, named as printed
+                where = page["page_name"] + (f", {page['section']}" if page.get("section") else "")
+                text = truncate(page["text"], 900)
+                it["parts"].append(f"From {where}: {text}")
+                it.setdefault("page_parts", []).append(it["parts"][-1])
+                it.setdefault("page_passages", []).append({"page_name": page["page_name"], "text": text})
             it["why"] = list(dict.fromkeys([*it["why"], *(r.get("kind") for r in note.get("reasons", []))]))
         for claim in bundle["claims"]:
             if self.privacy_max and privacy_rank(claim.get("privacy")) > privacy_rank(self.privacy_max):
@@ -382,7 +391,9 @@ class _Run:
             parts = list(dict.fromkeys(p for p in it["parts"] if p))
             if not parts:
                 continue
-            note_items.append({**it, "n": len(note_items) + 1, "text": "\n".join(parts)})
+            plain = [p for p in parts if p not in it.get("page_parts", [])]
+            note_items.append({**it, "n": len(note_items) + 1, "text": "\n".join(parts),
+                               "plain_text": "\n".join(plain)})
         self.note_items = note_items
         self.context_privacy = self.base_privacy
         for it in note_items:
@@ -528,7 +539,15 @@ class _Run:
                                    briefing=(self.agent.name, self.briefing) if self.briefing else None,
                                    calculators=prompts.calculators_block(calculators) if calculators else None,
                                    appraisal=appraisal)
-        passages = [{"text": it["text"], "ref": f"[N{it['n']}]"} for it in self.note_items]
+        passages = []
+        for it in self.note_items:
+            if it.get("page_passages"):  # an imported book: each quoted passage names its page
+                passages += [{"text": pp["text"], "ref": f"[N{it['n']}] ({pp['page_name']})"}
+                             for pp in it["page_passages"]]
+                if it.get("plain_text"):
+                    passages.append({"text": it["plain_text"], "ref": f"[N{it['n']}]"})
+            else:
+                passages.append({"text": it["text"], "ref": f"[N{it['n']}]"})
         passages += [{"text": f"{e['title']}. {e.get('abstract') or ''}", "ref": f"[{e['n']}]"} for e in self.entries]
         if status_report:
             passages.append({"text": status_report.replace("\n", ". "), "ref": ""})
@@ -883,7 +902,9 @@ class _Run:
             "mode": self.mode.key, "level": self.level, "steps": [s.as_dict() for s in self.steps.values()],
             "attribution": r.attribution(), "warnings": self.warnings,
             "sources": [{k: v for k, v in e.items() if k not in ("record", "abstract", "full_text")} for e in self.entries],
-            "notes_used": [{k: it[k] for k in ("n", "id", "title", "type", "path", "status")} for it in self.note_items],
+            "notes_used": [{**{k: it[k] for k in ("n", "id", "title", "type", "path", "status")},
+                            **({"pages": [pp["page_name"] for pp in it["page_passages"]]}
+                               if it.get("page_passages") else {})} for it in self.note_items],
             "citations": {"sources": self.report.used_sources, "notes": self.report.used_notes,
                           "removed": self.report.removed, "unknown_identifiers": self.report.unknown_identifiers},
             "segments": self.report.stats(), "knowledge": self.knowledge, "follow_ups": self.follow_ups,

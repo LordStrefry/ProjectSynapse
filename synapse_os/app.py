@@ -115,7 +115,10 @@ class Synapse:
     def search(self):
         from .search import SearchService
 
-        return SearchService(self.db, self.config)
+        service = SearchService(self.db, self.config)
+        # Imported books are searched too, once any has been imported (a search never creates the library).
+        service.library = lambda: self.library if (self.paths.library_dir / "library.db").exists() else None
+        return service
 
     @cached_property
     def ingest(self):

@@ -224,8 +224,11 @@ def sections_by_size(pages: int, size: int = 25) -> list[dict]:
              "end": min(start + size, pages)} for n, start in enumerate(range(0, pages, size))]
 
 
-def page_name(label: str | None, index: int) -> str:
-    """How a page is named in a citation: its printed label when the book has one, otherwise its position."""
+def page_name(label: str | None, index: int, kind: str = "pdf") -> str:
+    """How a page is named in a citation: its printed label when the book has one, otherwise its position.
+    (An EPUB has chapters, not pages, so its units are named by chapter.)"""
+    if kind == "epub":
+        return f"chapter {index + 1}"
     if label and str(label) != str(index + 1):
         return f"p. {label} (PDF page {index + 1})"
     return f"p. {index + 1}"

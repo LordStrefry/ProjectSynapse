@@ -382,6 +382,9 @@ class Import:
                     if self.store.doc(self.doc_id) is None:
                         raise Cancelled("the document was removed")
                     self.store.write_pages(doc["seq"], batch, next_page=end)
+                # Progress was made, so a stop or a failure from here on is a new problem, not a loop: a long book
+                # may be interrupted many times (the computer is shut down every night) and must still finish.
+                ctx.store.update(ctx.id, interruptions=0, attempts=0)
                 active += time.monotonic() - t0
                 done_here += end - start
                 rate = done_here / active if active > 0 else None
@@ -435,9 +438,11 @@ class Import:
         return batch
 
     def approved_since(self, sens: dict) -> bool:
+        """Did you approve after the question was asked? Asking clears the task's approval, so an approval that is
+        there now was given later. (Times are kept to the second, so "later" includes the same second.)"""
         asked = sens.get("asked")
         row = self.ctx.store.get(self.ctx.id)
-        return bool(asked and row and row["approved"] and row["approved"] > asked)
+        return bool(asked and row and row["approved"] and row["approved"] >= asked)
 
     def ask(self, batch: list[dict], start: int) -> None:
         doc = self.doc

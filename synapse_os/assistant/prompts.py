@@ -33,6 +33,10 @@ def system_prompt(agent: Agent, mode: ResearchMode, level: str, *, has_sources: 
         lines.append("- Ground the answer in the material provided. Cite retrieved SOURCES as [1], [2] and the user's "
                      "NOTES as [N1], [N2], placed right after the statement they support. Cite only numbers that are "
                      "listed. Never invent sources, authors, DOIs, URLs, statistics, effect sizes or quotations.")
+        if has_notes:
+            lines.append("- A note passage that begins \"From p. 237 ...\" comes from a page of a book the user "
+                         "imported; when you rely on it, name the page next to the citation (\"see p. 237 [N2]\"), "
+                         "exactly as written there. Never state a page number that is not given.")
     else:
         lines.append("- No sources were retrieved for this question. Answer from general knowledge, say plainly that "
                      "the answer is not backed by retrieved sources, and never invent citations, DOIs or statistics.")

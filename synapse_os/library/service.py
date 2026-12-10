@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -39,8 +40,8 @@ BLOCK = 4 * 1024 * 1024
 GB = 1024 ** 3
 ACTIONS = ("pause", "resume", "cancel", "retry", "run-now", "approve", "reread")
 STATE_LABELS = {
-    "queued": "Waiting to start", "reading": "Reading pages", "paused": "Paused", "awaiting-approval":
-    "Needs your approval", "done": "Ready", "failed": "Failed", "cancelled": "Cancelled",
+    "queued": "Waiting to start", "reading": "Reading pages", "waiting": "Waiting to continue", "paused": "Paused",
+    "awaiting-approval": "Needs your approval", "done": "Ready", "failed": "Failed", "cancelled": "Cancelled",
 }
 PERMANENT = ("encrypted", "drm", "unreadable", "missing", "changed", "not-a-book")
 
@@ -113,6 +114,33 @@ def copy_with_hash(src: Path, dst: Path) -> str:
         fout.flush()
         os.fsync(fout.fileno())
     return digest.hexdigest()
+
+
+def excerpt(text: str, terms: list[str], width: int = 900) -> str:
+    """A window of about ``width`` characters of ``text`` around where the query terms occur (the start of the text
+    when none is found), cut at word boundaries, with … where text was left out."""
+    text = re.sub(r"[ \t]+", " ", text or "").strip()
+    if len(text) <= width:
+        return text
+    low = text.lower()
+    spots = []
+    for term in terms:
+        term = term.lower().strip("*")
+        if len(term) >= 3:
+            pos = low.find(term[:max(3, len(term) - 2)])  # a rough stem: "infections" also finds "infection"
+            if pos >= 0:
+                spots.append(pos)
+    centre = sorted(spots)[len(spots) // 2] if spots else 0
+    start = max(0, centre - width // 4)
+    end = min(len(text), start + width)
+    start = max(0, end - width)
+    if start > 0:
+        gap = text.find(" ", start)
+        start = gap + 1 if 0 <= gap < start + 40 else start
+    if end < len(text):
+        gap = text.rfind(" ", start, end)
+        end = gap if gap > start + width // 2 else end
+    return ("… " if start > 0 else "") + text[start:end].strip() + (" …" if end < len(text) else "")
 
 
 class LibraryService:
@@ -392,7 +420,9 @@ class LibraryService:
             return state
         if state in ("planning", "retrieving", "processing", "analyzing", "verifying"):
             return "reading"
-        return "reading" if doc["status"] == "reading" and state == "queued" and task.get("attempts") else "queued"
+        # Queued again after part of the book was read (a game started, the disk was nearly full, a retry is
+        # scheduled): it continues from the saved page, so it is not "waiting to start".
+        return "waiting" if (doc["next_page"] or 0) > 0 else "queued"
 
     def view(self, doc: dict, *, task: dict | None = None, detail: bool = False) -> dict:
         task = task if task is not None else self._task(doc)
@@ -579,7 +609,7 @@ class LibraryService:
         labels = self.labels_of(doc) or []
         label = labels[index] if 0 <= index < len(labels) else None
         section = self.store.section_of(doc["seq"], index)
-        return {"index": index, "page": index + 1, "label": label, "name": page_name(label, index),
+        return {"index": index, "page": index + 1, "label": label, "name": page_name(label, index, doc["kind"]),
                 "section": section["title"] if section else None}
 
     def page(self, doc_id: str, page: int) -> dict:
@@ -588,7 +618,8 @@ class LibraryService:
         if doc is None or doc["status"] == "removed":
             raise LookupError(doc_id)
         if not 1 <= page <= max(doc["pages"], 1):
-            raise LibraryError(f"This document has pages 1 to {doc['pages']}.")
+            unit = "chapters" if doc["kind"] == "epub" else "pages"
+            raise LibraryError(f"This document has {unit} 1 to {doc['pages']}.")
         info = self.page_info(doc, page - 1)
         text = self.store.page_text(doc["seq"], page - 1)
         read = page - 1 < (doc["next_page"] or 0)
@@ -603,8 +634,8 @@ class LibraryService:
 
         limit = privacy_rank(privacy_max) if privacy_max else None
         out = {}
-        for row in self.store.db.query("SELECT seq, id, title, original_name, note_id, privacy, pages, citation, "
-                                       "labels FROM docs WHERE status IN ('reading', 'queued', 'done') AND "
+        for row in self.store.db.query("SELECT seq, id, kind, title, original_name, note_id, privacy, pages, "
+                                       "citation FROM docs WHERE status IN ('reading', 'queued', 'done') AND "
                                        "passages > 0"):
             if limit is not None and privacy_rank(row["privacy"]) > limit:
                 continue
@@ -613,36 +644,42 @@ class LibraryService:
 
     def search(self, expr: str, *, privacy_max: str | None = None, limit: int = 30) -> list[dict]:
         """Passages matching an FTS5 expression, with the page they are on, best first."""
-        from ..util import loads
-        from .meta import page_name
-
         docs = self.allowed_docs(privacy_max)
         if not docs:
             return []
         hits = self.store.search(expr, limit=limit, allowed=set(docs))
+        full: dict[int, dict] = {}  # the page labels of a book are long: read them only for books that have hits
         out = []
         for hit in hits:
             doc = docs[hit["seq"]]
-            labels = loads(doc["labels"], None) if doc.get("labels") else None
-            label = labels[hit["page"]] if labels and hit["page"] < len(labels) else None
-            section = self.store.section_of(hit["seq"], hit["page"])
-            out.append({**hit, "doc_id": doc["id"], "note_id": doc["note_id"],
-                        "title": doc["title"] or doc["original_name"], "page_name": page_name(label, hit["page"]),
-                        "section": section["title"] if section else None})
+            if hit["seq"] not in full:
+                full[hit["seq"]] = self.store.doc_by_seq(hit["seq"]) or doc
+            info = self.page_info(full[hit["seq"]], hit["page"])
+            out.append({**hit, "doc_id": doc["id"], "note_id": doc["note_id"], "kind": doc["kind"],
+                        "title": doc["title"] or doc["original_name"], "page_name": info["name"],
+                        "section": info["section"]})
         return out
 
-    def passages(self, note_id: str, expr: str, *, limit: int = 3) -> list[dict]:
-        """The best pages of the book behind ``note_id`` for a query, as text (for answers that cite pages)."""
+    def passages(self, note_id: str, expr: str, *, limit: int = 3, width: int = 900) -> list[dict]:
+        """The best pages of the book behind ``note_id`` for a query, each cut to a window around the match (for
+        answers that cite pages)."""
         doc = self.store.doc_by_note(note_id)
         if doc is None or doc["status"] == "removed" or not doc["passages"]:
             return []
-        hits = [h for h in self.store.search(expr, limit=limit * 6, allowed={doc["seq"]})][:limit]
-        out = []
+        terms = re.findall(r'"([^"]+)"', expr or "")
+        hits = self.store.search(expr, limit=limit * 6, allowed={doc["seq"]})
+        out, seen = [], set()
         for hit in hits:
+            if hit["page"] in seen:
+                continue
+            seen.add(hit["page"])
             info = self.page_info(doc, hit["page"])
             text = self.store.page_text(doc["seq"], hit["page"])
-            out.append({"page": hit["page"], "page_name": info["name"], "section": info["section"], "text": text,
-                        "doc_id": doc["id"], "title": doc["title"] or doc["original_name"]})
+            out.append({"page": hit["page"], "page_name": info["name"], "section": info["section"],
+                        "text": excerpt(text, terms, width), "doc_id": doc["id"],
+                        "title": doc["title"] or doc["original_name"]})
+            if len(out) >= limit:
+                break
         return out
 
     # ================================================================================================ times
