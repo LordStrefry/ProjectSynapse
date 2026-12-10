@@ -4,6 +4,7 @@ import { CortexPanel, mergeStep, type CortexStep } from "../components/Cortex";
 import { Markdown } from "../components/Markdown";
 import { Empty, Spinner, Status, Toggle, TypeBadge, toast } from "../components/ui";
 import { ApiError, api, errorText, get, post, qs } from "../lib/api";
+import { useServerEvents } from "../lib/events";
 import { fmtWhen, humanize } from "../lib/format";
 import { useApi, useDebounced, useMediaQuery, useStored } from "../lib/hooks";
 import { enqueue } from "../lib/offline";
@@ -44,6 +45,20 @@ interface Options {
   reasoning?: "auto" | "quick" | "standard" | "deep";
 }
 
+interface Book {
+  id: string;
+  title: string;
+}
+
+interface BookPassage {
+  n: number;
+  title: string;
+  page_name: string;
+  section: string | null;
+  text: string;
+  note_id: string | null;
+}
+
 const DEPTHS = [
   ["auto", "Automatic", "SYNAPSE chooses: quick for simple questions, standard or deep for scientific ones"],
   ["quick", "Quick (no appraisal)", "Answer from your notes and sources, without the appraisal steps"],
@@ -66,6 +81,7 @@ function fromStored(m: any): Turn {
     warnings: meta.warnings ?? [],
     result: {
       answer: m.content, sources: meta.sources ?? [], notes_used: meta.notes_used ?? [], provider: meta.attribution,
+      book: meta.book, book_passages: meta.book_passages,
       follow_ups: meta.follow_ups ?? [], knowledge: meta.knowledge, segment_stats: meta.segments, memory_suggestions: [],
       mode: meta.mode ? { key: meta.mode, label: humanize(meta.mode) } : null, created: m.created, cortex: meta.cortex,
     },
@@ -83,6 +99,9 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
   const [showHistory, setShowHistory] = useState(false);
   const agents = useApi<any>(offline ? null : "/api/agents");
   const modes = useApi<any>(offline ? null : "/api/modes");
+  const books = useApi<{ books: Book[] }>(offline ? null : "/api/library/books");
+  const [book, setBook] = useState<Book | null>(null);
+  useServerEvents(["library.progress", "library.done", "library.removed"], books.reload, 600);
   const abort = useRef<AbortController | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const cidRef = useRef<string | undefined>(conversationId);
@@ -121,6 +140,10 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
     async (question: string, override: Partial<Options> = {}) => {
       const q = question.trim();
       if (!q || busy) return;
+      if (book && offline) {
+        toast("Reconnect to ask from the selected book.", "info");
+        return;
+      }
       const o = { ...opts, ...override };
       setInput("");
       const userTurn: Turn = { id: newId(), role: "user", text: q };
@@ -147,8 +170,9 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
       try {
         const result = await streamAsk(
           {
-            question: q, conversation_id: cidRef.current, agent: o.agent, mode: o.mode || undefined, level: o.level || undefined,
-            private: o.private, research: o.research === "auto" ? null : o.research === "on",
+            question: q, conversation_id: book ? undefined : cidRef.current,
+            agent: book ? "core" : o.agent, mode: book ? "local" : o.mode || undefined, level: o.level || undefined,
+            book_id: book?.id, private: o.private, research: o.research === "auto" ? null : o.research === "on",
             reasoning: o.reasoning && o.reasoning !== "auto" ? o.reasoning : undefined,
           },
           (kind, data) => {
@@ -171,7 +195,7 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
             else if (kind === "calculators") update(aid, (t) => ({ ...t, calculators: data.calculators }));
             else if (kind === "provider") update(aid, (t) => ({ ...t, planned: data.planned }));
             else if (kind === "cortex-step") update(aid, (t) => ({ ...t, cortexSteps: mergeStep(t.cortexSteps, data) }));
-            else if (kind === "conversation" && data.conversation?.id) {
+            else if (kind === "conversation" && data.conversation?.id && !book) {
               cidRef.current = data.conversation.id;
               setCid(data.conversation.id);
               if (!data.conversation.private) navigate(`/chat/${encodeURIComponent(data.conversation.id)}`, { replace: true });
@@ -186,7 +210,7 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
         if (frame) cancelAnimationFrame(frame);
         const stopped = (e as Error).name === "AbortError";
         update(aid, (t) => ({ ...t, streaming: false, error: stopped ? "Stopped." : errorText(e) }));
-        if (e instanceof ApiError && e.status === 0) {
+        if (!book && e instanceof ApiError && e.status === 0) {
           await enqueue({ kind: "question", question: q, private: o.private, agent: o.agent, mode: o.mode || undefined });
           toast("The desktop went away, so the question was queued on this device.", "info");
         }
@@ -196,7 +220,7 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
         scrollDown();
       }
     },
-    [busy, opts, offline, scrollDown],
+    [busy, opts, offline, scrollDown, book],
   );
 
   // ?q=... (from the command palette or the dashboard) asks immediately, once.
@@ -256,6 +280,10 @@ export function Chat({ conversationId, offline }: { conversationId?: string; off
           setOpts={setOpts}
           agents={agentList}
           modes={modes.data}
+          book={book}
+          books={books.data?.books ?? []}
+          setBook={setBook}
+          reloadBooks={books.reload}
         />
       </div>
     </div>
@@ -300,6 +328,10 @@ function AssistantTurn({ turn, agents, onAsk }: { turn: Turn; agents: any[]; onA
   const agent = agents.find((a) => a.key === (r?.agent?.key ?? turn.agent));
   const scrollTo = (ref: string) => {
     const el = document.getElementById(`${turn.id}-cite-${ref}`);
+    if (el instanceof HTMLDetailsElement) {
+      el.open = true;
+      el.querySelector("summary")?.focus({ preventScroll: true });
+    }
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
     el?.classList.add("flash");
     setTimeout(() => el?.classList.remove("flash"), 1200);
@@ -422,7 +454,8 @@ function AssistantTurn({ turn, agents, onAsk }: { turn: Turn; agents: any[]; onA
 function AnswerDetails({ turn, onAsk }: { turn: Turn; onAsk: (q: string) => void }) {
   const r = turn.result;
   const sources: any[] = r.sources ?? [];
-  const notes: any[] = r.notes_used ?? [];
+  const notes: any[] = r.book ? [] : r.notes_used ?? [];
+  const bookPassages: BookPassage[] = r.book_passages ?? [];
   const kn = r.knowledge;
   const stats = r.segment_stats;
   const p = r.provider;
@@ -504,6 +537,20 @@ function AnswerDetails({ turn, onAsk }: { turn: Turn; onAsk: (q: string) => void
             ))}
           </ol>
         </div>
+      )}
+
+      {bookPassages.length > 0 && (
+        <section className="notes-used book-passages" aria-label="Book passages">
+          <h3>From {r.book.title}</h3>
+          {bookPassages.map((passage) => (
+            <details key={passage.n} id={`${turn.id}-cite-N${passage.n}`}>
+              <summary><span className="src-n">N{passage.n}</span> {passage.page_name}</summary>
+              {passage.section && <p className="muted">{passage.section}</p>}
+              <blockquote>{passage.text}</blockquote>
+              {passage.note_id && <Link to={`/notes/${encodeURIComponent(passage.note_id)}`}>Open book note</Link>}
+            </details>
+          ))}
+        </section>
       )}
 
       {notes.length > 0 && (
@@ -653,8 +700,12 @@ function Composer(props: {
   setOpts: (o: Options) => void;
   agents: any[];
   modes: any;
+  book: Book | null;
+  books: Book[];
+  setBook: (book: Book | null) => void;
+  reloadBooks: () => void;
 }) {
-  const { value, onChange, onSend, onStop, busy, offline, opts, setOpts, agents, modes } = props;
+  const { value, onChange, onSend, onStop, busy, offline, opts, setOpts, agents, modes, book, books, setBook, reloadBooks } = props;
   const ta = useRef<HTMLTextAreaElement>(null);
   const touch = useMediaQuery("(pointer: coarse)");
   const [showOpts, setShowOpts] = useState(false);
@@ -669,8 +720,17 @@ function Composer(props: {
     <div className="composer">
       <div className={"composer-opts" + (showOpts ? " open" : "")}>
         <label>
+          <span>Evidence</span>
+          <select aria-label="Evidence" value={book?.id ?? ""} disabled={offline || busy} onFocus={reloadBooks}
+            onChange={(e) => setBook(books.find((item) => item.id === e.target.value) ?? null)}>
+            <option value="">Default sources</option>
+            {book && !books.some((item) => item.id === book.id) && <option value={book.id}>{book.title}</option>}
+            {books.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </label>
+        <label>
           <span>Agent</span>
-          <select value={opts.agent} onChange={(e) => set({ agent: e.target.value })} disabled={offline && !agents.length}>
+          <select value={opts.agent} onChange={(e) => set({ agent: e.target.value })} disabled={!!book || (offline && !agents.length)}>
             {(agents.length ? agents : [{ key: "core", name: "SYNAPSE CORE" }]).map((a) => (
               <option key={a.key} value={a.key}>
                 {a.name}
@@ -680,7 +740,7 @@ function Composer(props: {
         </label>
         <label>
           <span>Mode</span>
-          <select value={opts.mode} onChange={(e) => set({ mode: e.target.value })}>
+          <select value={opts.mode} disabled={!!book} onChange={(e) => set({ mode: e.target.value })}>
             <option value="">Agent default</option>
             {(modes?.modes ?? []).map((m: any) => (
               <option key={m.key} value={m.key} title={m.description}>
@@ -702,7 +762,7 @@ function Composer(props: {
         </label>
         <label>
           <span>Appraisal</span>
-          <select value={opts.reasoning ?? "auto"} onChange={(e) => set({ reasoning: e.target.value as Options["reasoning"] })}
+          <select value={opts.reasoning ?? "auto"} disabled={!!book} onChange={(e) => set({ reasoning: e.target.value as Options["reasoning"] })}
             title="How thoroughly CORTEX appraises the evidence behind an answer">
             {DEPTHS.map(([k, label, hint]) => (
               <option key={k} value={k} title={hint}>
@@ -714,14 +774,14 @@ function Composer(props: {
         <div className="seg-control" role="group" aria-label="External research">
           <span>Research</span>
           {(["auto", "on", "off"] as const).map((v) => (
-            <button key={v} className={opts.research === v ? "active" : ""} onClick={() => set({ research: v })} aria-pressed={opts.research === v}
+            <button key={v} className={(book ? v === "off" : opts.research === v) ? "active" : ""} onClick={() => set({ research: v })} aria-pressed={book ? v === "off" : opts.research === v} disabled={!!book}
               title={v === "auto" ? "SYNAPSE decides when outside sources are needed" : v === "on" ? "Always search scholarly sources" : "Only your own knowledge"}>
               {humanize(v)}
             </button>
           ))}
         </div>
-        <Toggle checked={opts.private} onChange={(v) => set({ private: v })} label="Private"
-          hint="A private conversation is never saved to memory, the vault or the graph" />
+        {!book && <Toggle checked={opts.private} onChange={(v) => set({ private: v })} label="Private"
+          hint="A private conversation is never saved to memory, the vault or the graph" />}
       </div>
       <div className={"composer-box" + (opts.private ? " is-private" : "")}>
         <button className="btn btn-icon btn-ghost" onClick={() => setShowOpts(!showOpts)} aria-label="Question options" aria-expanded={showOpts}>
@@ -738,7 +798,7 @@ function Composer(props: {
             }
           }}
           rows={1}
-          placeholder={offline ? "Write a question: it will be queued until your computer is reachable" : opts.private ? "Private question (not remembered)…" : "Ask anything…"}
+          placeholder={book ? "Ask from this book…" : offline ? "Write a question: it will be queued until your computer is reachable" : opts.private ? "Private question (not remembered)…" : "Ask anything…"}
           aria-label="Your question"
         />
         <VoiceButton disabled={offline || busy} onText={(t) => onChange(value ? value + " " + t : t)} />
@@ -747,12 +807,17 @@ function Composer(props: {
             <Icon name="stop" />
           </button>
         ) : (
-          <button className="btn btn-icon btn-primary" onClick={onSend} disabled={!value.trim()} aria-label={offline ? "Queue question" : "Send"}>
+          <button className="btn btn-icon btn-primary" onClick={onSend} disabled={!value.trim() || (!!book && offline)} aria-label={offline ? "Queue question" : "Send"}>
             <Icon name="send" />
           </button>
         )}
       </div>
-      {opts.private && (
+      {book && (
+        <div className="private-note">
+          <Icon name="eyeOff" size={13} /> {book.title} · Local, private book search
+        </div>
+      )}
+      {opts.private && !book && (
         <div className="private-note">
           <Icon name="eyeOff" size={13} /> Private: this conversation will not be saved to memory, the vault or the graph.
         </div>

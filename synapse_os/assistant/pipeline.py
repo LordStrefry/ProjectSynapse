@@ -30,6 +30,7 @@ from typing import Callable
 
 from ..agents.registry import get_agent
 from ..ai import AIRequest, AIResult, ChatMessage
+from ..ai.extractive import ExtractiveProvider
 from ..config import PRIVACY_ORDER, privacy_rank
 from ..knowledge.classifier import classify
 from ..knowledge.extract import heuristic_extract, keyphrases, link_existing_notes, model_extract
@@ -37,6 +38,7 @@ from ..knowledge.integrator import KnowledgeIntegrator, NoteChange, clean_title
 from ..knowledge.memory import PROFILE_ID, detect_memory_request
 from ..research.engine import MODES, content_terms, needs_external
 from ..research.http import private_scope
+from ..search.query import fts_expression, parse_query
 from ..sentinel import scan_sensitive
 from ..util import dumps, iso, normalize_name, stable_id, truncate, utcnow
 from ..vault.markdown import NoteDocument, embeddable_markdown, link_target, wikilink
@@ -67,6 +69,7 @@ Emit = Callable[[str, dict], None]
 class AskOptions:
     question: str
     conversation_id: str | None = None
+    book_id: str | None = None
     agent: str = "core"
     mode: str | None = None
     private: bool = False
@@ -134,6 +137,7 @@ class _Run:
         self.project: dict | None = None
         self.briefing: str | None = None
         self.calculators: list[dict] = []
+        self.book: dict | None = None
 
     # ------------------------------------------------------------------ events & tracing
     def emit(self, kind: str, data: dict) -> None:
@@ -186,7 +190,10 @@ class _Run:
                       "nothing durable to keep")
             self.skip("extract", reason)
             self.skip("integrate", reason)
-        self._suggest()
+        if self.book:
+            self.skip("suggest", "Question limited to the selected book")
+        else:
+            self._suggest()
         self._record()
         result = self._result()
         self.emit("done", result)
@@ -201,13 +208,17 @@ class _Run:
         if len(q) > 8000:
             raise ValueError("The question is longer than 8,000 characters; add long text as a document instead.")
         self.q = q
-        self.agent = get_agent(self.o.agent)
+        if self.o.book_id:
+            if not (self.app.paths.library_dir / "library.db").is_file():
+                raise LookupError("There are no imported books.")
+            self.book = self.app.library.get(self.o.book_id, detail=False)
+        self.agent = get_agent("core" if self.book else self.o.agent)
         mode_key = self.o.mode or self.agent.default_mode or self.app.config.research.default_mode
         if mode_key == "auto":
             mode_key = self.agent.default_mode
         if mode_key not in MODES:
             mode_key = "standard"
-        if not self.agent.research:
+        if self.book or not self.agent.research:
             mode_key = "local"
         self.mode = MODES[mode_key]
         self.level = self.o.level or self.app.config.learning.default_level
@@ -220,7 +231,7 @@ class _Run:
             self.warn("Your question appears to contain sensitive identifiers (" + ", ".join(blocking) + "). It was not "
                       "sent to external research services, and external AI providers are blocked unless you authorise it.")
         self.terms = content_terms(q)
-        self.memory_request = detect_memory_request(q)
+        self.memory_request = None if self.book else detect_memory_request(q)
         if self.memory_request is not None:
             detail += " · personal-memory request"
         self.end("interpret", "done", detail)
@@ -237,7 +248,11 @@ class _Run:
 
     def _conversation(self) -> None:
         conv_svc = self.a.conversations
-        if self.o.conversation_id:
+        if self.book:
+            # Keep selected book excerpts out of durable memory and out of later unscoped prompts.
+            self.conv = conv_svc.create(title=truncate(self.q, 80), agent=self.agent.key, mode=self.mode.key,
+                                        private=True)
+        elif self.o.conversation_id:
             self.conv = conv_svc.get(self.o.conversation_id)
             # A follow-up stays in the conversation's project unless another one is named.
             self._resolve_project(self.o.project or self.conv.get("project_id"))
@@ -292,7 +307,7 @@ class _Run:
     def _plan_provider(self) -> None:
         cfg = self.app.config
         self.tier = self.agent.tier or self.mode.tier
-        self.allow_external = self.agent.external_ai and self.o.allow_external_ai is not False and (
+        self.allow_external = not self.book and self.agent.external_ai and self.o.allow_external_ai is not False and (
             not self.private or self.o.allow_external_ai is True)
         self.base_privacy = "private" if self.private else cfg.privacy.default_privacy
         probe = AIRequest.simple("answer", "", tier=self.tier, privacy=self.base_privacy, preferred=self.o.provider,
@@ -313,6 +328,9 @@ class _Run:
     # ------------------------------------------------------------------ 2. retrieve
     def _retrieve(self) -> None:
         self.begin("retrieve")
+        if self.book:
+            self._retrieve_book()
+            return
         if self.agent.key == "sentinel":
             # SENTINEL reports only on the deterministic system status, never on note contents.
             self.bundle = {"notes": [], "claims": [], "memories": [], "conversations": []}
@@ -407,11 +425,25 @@ class _Run:
                       f"providers to see, so they were not shared with {self.app.ai.providers[self.planned].label}.")
         self.end("retrieve", "done", detail)
 
+    def _retrieve_book(self) -> None:
+        expr = fts_expression(parse_query(self.q))
+        passages = self.app.library.document_passages(self.book["id"], expr, limit=5)
+        self.context_privacy = max(self.base_privacy, self.book["privacy"], key=privacy_rank)
+        self.note_items = [
+            {"n": n, "id": page["note_id"], "title": page["title"], "type": "book passage",
+             "path": None, "status": None, "text": page["text"], "book_passage": page}
+            for n, page in enumerate(passages, 1)
+        ]
+        detail = f"{len(passages)} matching page(s) from the selected book"
+        self.end("retrieve", "done" if passages else "warning", detail)
+
     # ------------------------------------------------------------------ 3. decide
     def _decide(self) -> None:
         self.begin("decide")
         o = self.o
-        if not self.agent.research or not self.mode.external:
+        if self.book:
+            self.do_research, self.research_reason = False, "question limited to the selected book"
+        elif not self.agent.research or not self.mode.external:
             self.do_research, self.research_reason = False, f"{self.mode.label} uses only your knowledge base"
         elif self.sensitive and not o.sensitive_ok:
             self.do_research, self.research_reason = False, "the question may contain sensitive identifiers"
@@ -509,7 +541,8 @@ class _Run:
 
     def _synthesize(self) -> None:
         self.begin("synthesize")
-        notes_text = prompts.notes_block(self.note_items, NOTE_BUDGET.get(self.mode.key, 6000))
+        notes_budget = 10_000 if self.book else NOTE_BUDGET.get(self.mode.key, 6000)
+        notes_text = prompts.notes_block(self.note_items, notes_budget)
         per_source = 2600 if self.mode.full_text else 1400
         sources_text = prompts.sources_block(self.entries, SOURCE_BUDGET.get(self.mode.key, 12000), per_source)
         missing = []
@@ -520,10 +553,11 @@ class _Run:
         if not self.do_research and self.mode.external:
             missing.append(f"No external research was done ({self.research_reason}).")
         status_report = self._status_report() if self.agent.key == "sentinel" else None
-        self.briefing = self._agent_briefing()
-        calculators = self._calculators()
+        if not self.book:
+            self.briefing = self._agent_briefing()
+        calculators = [] if self.book else self._calculators()
         appraisal = None
-        if self.o.before_synthesis is not None:
+        if not self.book and self.o.before_synthesis is not None:
             try:
                 appraisal = self.o.before_synthesis({
                     "entries": self.entries, "notes": self.note_items, "research": self.research_result,
@@ -532,9 +566,9 @@ class _Run:
             except Exception:  # noqa: BLE001 - an appraisal problem must not stop the answer
                 log.exception("evidence appraisal failed")
         system = prompts.system_prompt(self.agent, self.mode, self.level, has_sources=bool(self.entries),
-                                       has_notes=bool(self.note_items))
+                                       has_notes=bool(self.note_items), book_only=bool(self.book))
         user = prompts.user_prompt(self.q, notes=notes_text, sources=sources_text,
-                                   history=prompts.history_block(self.history),
+                                   history="" if self.book else prompts.history_block(self.history),
                                    status_report=status_report, missing=missing,
                                    briefing=(self.agent.name, self.briefing) if self.briefing else None,
                                    calculators=prompts.calculators_block(calculators) if calculators else None,
@@ -547,7 +581,8 @@ class _Run:
                 if it.get("plain_text"):
                     passages.append({"text": it["plain_text"], "ref": f"[N{it['n']}]"})
             else:
-                passages.append({"text": it["text"], "ref": f"[N{it['n']}]"})
+                where = f" ({it['book_passage']['page_name']})" if it.get("book_passage") else ""
+                passages.append({"text": it["text"], "ref": f"[N{it['n']}]{where}"})
         passages += [{"text": f"{e['title']}. {e.get('abstract') or ''}", "ref": f"[{e['n']}]"} for e in self.entries]
         if status_report:
             passages.append({"text": status_report.replace("\n", ". "), "ref": ""})
@@ -557,8 +592,14 @@ class _Run:
                         approved_external=bool(self.o.allow_external_ai), purpose=f"{self.agent.key} answer",
                         context={"question": self.q, "passages": passages})
         self.emit("provider", {"planned": self.planned, "plan": self.plan})
-        result = self.app.ai.complete(req, on_text=lambda t: self.emit("token", {"text": t}),
-                                      on_reset=lambda: self.emit("reset", {}))
+        if self.book:
+            self.book_request = req
+        if self.book and not passages:
+            result = AIResult(text="I found no matching passages in the selected book.",
+                              provider="synapse", provider_label="SYNAPSE (book search)")
+        else:
+            on_text = None if self.book else lambda t: self.emit("token", {"text": t})
+            result = self.app.ai.complete(req, on_text=on_text, on_reset=lambda: self.emit("reset", {}))
         self.ai_result = result
         self.raw_answer = result.text.strip()
         if status_report and result.provider == "extractive":
@@ -600,6 +641,13 @@ class _Run:
         if report.removed:
             self.warn(f"Removed {len(report.removed)} citation(s) that pointed to nothing that was retrieved: "
                       + ", ".join(report.removed[:6]))
+        if self.book and self.ai_result.provider not in ("extractive", "synapse") and (
+            report.removed or not report.used_notes
+        ):
+            self.warn("The model did not reliably cite the selected book. Showing retrieved quotations instead.")
+            self.ai_result = ExtractiveProvider().complete(self.book_request)
+            report = check_citations(self.ai_result.text, source_numbers=set(),
+                                     note_numbers={i["n"] for i in self.note_items}, known_identifiers=set())
         if report.unknown_identifiers and not self.private and not self.sensitive:
             verifier = self.app.research.verifier
             for item in report.unknown_identifiers[:3]:
@@ -910,6 +958,10 @@ class _Run:
             "segments": self.report.stats(), "knowledge": self.knowledge, "follow_ups": self.follow_ups,
             "memory_suggestions": self.memory_suggestions,
         }
+        if self.book:
+            meta["book"] = {k: self.book[k] for k in ("id", "title")}
+            meta["book_passages"] = [{"n": it["n"], **it["book_passage"]} for it in self.note_items
+                                     if it["n"] in self.report.used_notes]
         self.meta = meta
         self.assistant_message_id = self.a.conversations.add_message(
             self.cid, "assistant", self.report.text, agent=self.agent.key, provider=r.provider, model=r.model, meta=meta)
@@ -937,6 +989,7 @@ class _Run:
             "provider": attribution,
             "sources": self.meta["sources"],
             "notes_used": self.meta["notes_used"],
+            **({k: self.meta[k] for k in ("book", "book_passages")} if self.book else {}),
             "citations": self.meta["citations"],
             "segments": self.report.segments,
             "segment_stats": self.report.stats(),

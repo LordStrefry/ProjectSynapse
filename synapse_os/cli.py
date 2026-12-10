@@ -265,11 +265,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _register_extensions(sub) -> None:
     """Commands provided by optional subsystems register themselves here."""
-    from . import cli_analysis, cli_extra, cli_knowledge, cli_projects, cli_research, cli_server
+    from . import cli_analysis, cli_extra, cli_knowledge, cli_library, cli_projects, cli_research, cli_server
 
     cli_analysis.register(sub)
     cli_extra.register(sub)
     cli_knowledge.register(sub)
+    cli_library.register(sub)
     cli_projects.register(sub)
     cli_research.register(sub)
     cli_server.register(sub)

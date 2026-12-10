@@ -195,3 +195,33 @@ def test_interrupted_research_is_reported_and_can_be_retried(app):
     assert app.discovery.get(other["id"])["status"] == "researching"
     # A failed suggestion can be approved again.
     assert app.discovery.approve(gap["id"], research=False)["status"] == "approved"
+
+
+def test_relationship_details_resolve_evidence_and_preserve_direction(app, api):
+    from tests.conftest import write_note
+
+    write_note(app, "01 - Knowledge/Receiver.md", """---
+type: concept
+---
+# Receiver
+## Relationships
+- caused_by:: [[Trigger]] [status:: proposed] [by:: ai] [evidence:: Bench note] [sources:: [[Lab log]], Missing record]
+""")
+    write_note(app, "01 - Knowledge/Trigger.md", "---\ntype: concept\n---\n# Trigger\n")
+    write_note(app, "01 - Knowledge/Lab log.md", "---\ntype: source\n---\n# Lab log\n")
+    app.indexer.full_scan()
+    reader = pair(api, scopes=READ_ONLY)
+    note_ids = ids(app)
+    focus = api.get(f"/api/graph/node/{note_ids['Receiver']}", headers=reader).json()
+    edge = next(e for e in focus["edges"] if e["kind"] == "relation")
+    url = f"/api/graph/edge/{edge['id']}"
+    assert api.get(url).status_code == 401
+    details = api.get(url, headers=reader).json()
+    assert details["source_note"]["title"] == "Trigger"
+    assert details["target_note"]["title"] == details["declaring_note"]["title"] == "Receiver"
+    assert details["status"] == "proposed" and details["by"] == "ai" and details["evidence"] == "Bench note"
+    assert details["sources"] == [
+        {"reference": "[[Lab log]]", "note": {"id": note_ids["Lab log"], "title": "Lab log"}},
+        {"reference": "Missing record", "note": None},
+    ]
+    assert api.get("/api/graph/edge/99999999", headers=reader).status_code == 404

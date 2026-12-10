@@ -874,6 +874,8 @@ class CortexService:
         self.app = app
 
     def ask(self, question: str, *, reasoning: str | None = None, on_event: Emit | None = None, **options) -> dict:
+        if options.get("book_id"):
+            return self.app.assistant.ask(question, on_event=on_event, **options)
         inv = Investigation.start(self.app, question, reasoning=reasoning or self.app.config.cortex.reasoning,
                                   options=options, on_event=on_event)
         result = inv.answer()

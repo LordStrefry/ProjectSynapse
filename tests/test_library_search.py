@@ -137,3 +137,43 @@ def test_an_answer_names_the_page_it_quotes(app, lib, tmp_path):
     assert used["id"] == book["note_id"] and used["pages"][0] == "p. 39 (PDF page 43)"
     vault_text = (Path(app.config.vault.path) / res["knowledge"]["conversation_note"]["path"]).read_text("utf-8")
     assert "p. 39 (PDF page 43)" in vault_text  # and the saved conversation note keeps the page
+
+
+def test_book_scope_excludes_other_books_and_conversation_history(app, lib, tmp_path, monkeypatch):
+    from synapse_os.ai import AIResult
+    from tests.conftest import write_note
+
+    book = import_book(app, lib, make_pdf(tmp_path / "selected.pdf", pages=60))
+    other = make_pdf(tmp_path / "other.pdf", pages=60, title="Other Book",
+                     text=lambda i, _label: ["Other book distractor sentence about zeta0042."])
+    import_book(app, lib, other)
+    write_note(app, "01 - Knowledge/Distractor.md",
+               "---\ntype: concept\n---\n# Distractor\n\nVault distractor about zeta0042.")
+    app.refresh_index()
+    history = app.assistant.conversations.create()
+    app.assistant.conversations.add_message(history["id"], "assistant", "Prior answer distractor about zeta0042.")
+
+    def simulate(req, **_):
+        prompt = req.messages[0].content
+        assert "This page discusses topic0 and the token zeta0042." in prompt
+        assert "Other book distractor" not in prompt
+        assert "Vault distractor" not in prompt
+        assert "Prior answer distractor" not in prompt
+        assert not req.allow_external
+        return AIResult(text="Claim from an invented page [N99].", provider="ollama", provider_label="Fake Ollama")
+
+    monkeypatch.setattr(app.ai, "complete", simulate)
+    answer = app.cortex.ask("zeta0042", book_id=book["id"], research=True, reasoning="deep",
+                            conversation_id=history["id"], allow_external_ai=True)
+    assert answer["private"] and not answer["research"]["performed"]
+    assert answer["provider"]["provider"] == "extractive"
+    assert "invented page" not in answer["answer"]
+    assert answer["book_passages"][0]["page_name"] == "p. 39 (PDF page 43)"
+    assert answer["book_passages"][0]["page"] == 42
+    assert answer["book_passages"][0]["n"] == 1
+    assert answer["book_passages"][0]["doc_id"] == book["id"]
+    assert app.db.scalar("SELECT COUNT(*) FROM conversations") == 1
+
+    missing = app.cortex.ask("nonexistentxyz", book_id=book["id"])
+    assert missing["answer"] == "I found no matching passages in the selected book."
+    assert missing["book_passages"] == []

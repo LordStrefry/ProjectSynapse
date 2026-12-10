@@ -4,7 +4,7 @@ Read this first when resuming development. Keep it current: it is the hand-off b
 
 ## Where things stand (2026-12-10, Phase II in progress on branch `develop`)
 
-`main` and the tag `v0.1.0` hold the first prototype. Phase II work is on `develop`, one commit per feature.
+`main` holds the first prototype. Phase II work is on `develop`, one commit per feature.
 [PHASE2_CHECKLIST.md](PHASE2_CHECKLIST.md) is the ledger: every item, its acceptance test and its tested status.
 
 Done in Phase II so far:
@@ -20,7 +20,18 @@ smoke test **16/16**; ruff and the type check clean.
 **Still unknown, because the build environment cannot try them:** Windows; a real iPhone over Tailscale; a real
 language model (Ollama or Claude); real voice, OCR and journal PDFs. See the hardware section of the checklist.
 
-## Next steps, in order
+## Shared development memory
+
+Use [COMMAND](.command/index.md) for current scope, architecture, review decisions and session handoffs.
+
+## Codex baseline
+
+The [baseline audit](docs/CODEX_BASELINE_AUDIT.md) validates `develop` through `c602b36`, including the
+library core and page citations. The next priority is to expose the existing library importer and
+verify source-scoped Ask with exact page citations. Complete textbook retrieval and recovery before
+starting the later milestones below.
+
+## Later milestones
 
 1. **V0.4 NEXUS:** worker registration with a code, capability reports, task leases and heartbeats, resource
    rules (CPU, memory, GPU, temperature, a full-screen game pauses background work), and an archive center

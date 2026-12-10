@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.robotparser
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode, urlparse
 
 import httpx
@@ -30,6 +31,7 @@ from ..util import iso, parse_iso, utcnow
 log = logging.getLogger(__name__)
 
 MAX_BYTES = 15 * 1024 * 1024
+MAX_RETRY_WAIT = 4.0
 HOST_INTERVALS = {
     "export.arxiv.org": 3.1,              # arXiv API manual: at most one request every three seconds
     "api.semanticscholar.org": 1.1,       # shared unauthenticated pool
@@ -104,6 +106,20 @@ class SourceHTTPError(RuntimeError):
     def __init__(self, status: int, url: str, detail: str = ""):
         self.status = status
         super().__init__(f"HTTP {status} from {urlparse(url).netloc} {detail}".strip())
+
+
+def retry_delay(value: str, attempt: int) -> float:
+    """Read Retry-After as seconds or an HTTP date, with bounded fallback backoff."""
+    value = value.strip()
+    if value.isascii() and value.replace(".", "", 1).isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is not None:
+            return max(0.0, (when - utcnow()).total_seconds())
+    except (ValueError, OverflowError, TypeError):
+        pass
+    return min(2.0 * attempt, MAX_RETRY_WAIT)
 
 
 class RobotsDisallowed(RuntimeError):
@@ -234,11 +250,11 @@ class PoliteClient:
                                            allowed=False, reason="robots.txt disallows this URL")
             raise RobotsDisallowed(f"robots.txt of {host} disallows fetching this page")
         budget = REQUEST_BUDGET.get()
-        if budget is not None:
-            budget.spend(host)
         attempt = 0
         while True:
             with self._host_lock(host):
+                if budget is not None:
+                    budget.spend(host)
                 self._wait_turn(host, interval)
                 self.sentinel.log_transmission(channel="research", destination=host, purpose=purpose,
                                                summary=summary or logged_url[:200], bytes_out=len(logged_url))
@@ -259,9 +275,13 @@ class PoliteClient:
                     raise NetworkUnavailable(f"{host} timed out") from exc
             if result.status in (429, 502, 503, 504) and attempt < retries:
                 attempt += 1
-                retry_after = result.headers.get("retry-after", "")
-                wait = float(retry_after) if retry_after.replace(".", "", 1).isdigit() else 2.0 * attempt
-                time.sleep(min(wait, 4.0))  # keep interactive research responsive; the source is skipped if still busy
+                wait = retry_delay(result.headers.get("retry-after", ""), attempt)
+                if wait > MAX_RETRY_WAIT:
+                    raise SourceHTTPError(result.status, logged_url,
+                                          f"asked to retry after {wait:g}s; skipped this source for now")
+                if budget is not None and budget.exhausted:
+                    raise BudgetExhausted(f"this research task has used all {budget.limit} of its outside requests")
+                time.sleep(wait)
                 continue
             if result.status == 403 and "agent proxy" in result.text.lower():
                 raise NetworkUnavailable(f"{host} is blocked by this network's proxy")

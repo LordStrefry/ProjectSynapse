@@ -25,7 +25,7 @@ import networkx as nx
 import numpy as np
 
 from ..schema import relation_info
-from ..util import iso, loads
+from ..util import iso, loads, normalize_name
 from .taxonomy import domain_color, domain_group, domain_label
 
 HIDDEN_TYPES = {"system"}
@@ -304,6 +304,36 @@ class GraphService:
         return out
 
     # ------------------------------------------------------------------------------------------ connections
+    def relationship(self, edge_id: int) -> dict:
+        """Describe one indexed connection and resolve its attached note references."""
+        from ..vault.markdown import link_target
+
+        row = self.db.one("SELECT src_id, sources FROM links WHERE id = ?", (edge_id,))
+        if row is None:
+            raise KeyError(edge_id)
+        graph = self.graph()
+        edge = next((graph.edges[i] for i in graph.adjacency.get(row["src_id"], [])
+                     if graph.edges[i]["id"] == edge_id), None)
+        if edge is None:
+            raise KeyError(edge_id)
+
+        sources = []
+        for ref in dict.fromkeys(loads(row["sources"], [])):
+            name = ref.removeprefix("[[").removesuffix("]]").split("|", 1)[0].split("#", 1)[0].strip()
+            note = self.db.one("SELECT id, title FROM notes WHERE id = ? OR path = ? LIMIT 1", (name, name))
+            if note is None:
+                candidates = self.db.query(
+                    "SELECT DISTINCT n.id, n.title FROM note_names nn JOIN notes n ON n.id = nn.note_id "
+                    "WHERE nn.name = ? LIMIT 2", (normalize_name(link_target(name)),))
+                note = candidates[0] if len(candidates) == 1 else None
+            sources.append({"reference": ref, "note": dict(note) if note else None})
+
+        def note_label(note_id: str) -> dict:
+            return {"id": note_id, "title": graph.nodes[note_id]["title"]}
+
+        return {**edge, "source_note": note_label(edge["source"]), "target_note": note_label(edge["target"]),
+                "declaring_note": note_label(edge["declared_in"]), "sources": sources}
+
     def paths(self, source: str, target: str, *, k: int = 3, max_hops: int = 6, established_only: bool = False) -> dict:
         """Connection mode: the most meaningful chains of relationships between two notes."""
         graph = self.graph()

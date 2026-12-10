@@ -53,6 +53,12 @@ Newest first within each section. Items move to DEVELOPMENT_LOG.md when they are
 
 ## Phase II limits
 
+- **Textbook import and backup.** Use `synapse library import` for host-side PDF/EPUB indexing and
+  select the book in Ask to inspect the cited passages. Ordinary upload still caps the searchable
+  PDF excerpt. Resumable browser uploads, fresh-host library restore and representative large-book
+  limits remain open. The [baseline audit](docs/CODEX_BASELINE_AUDIT.md) records the synthetic
+  reproduction before the local library entry point was added.
+
 - **Europe PMC is slow and sometimes fails.** Queries took 5 to 54 seconds in the live check, with occasional 500
   and 503 errors. A journal monitor then searches that journal in Crossref instead; if no index answers, the task
   waits and says why.

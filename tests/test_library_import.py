@@ -646,3 +646,17 @@ def test_reading_a_book_again_rebuilds_its_pages_without_a_second_note(app, lib,
     lib.reread(other)
     with pytest.raises(LibraryError, match="being imported"):
         lib.reread(other)  # not while it is in the queue
+
+
+def test_explicit_page_index_preserves_an_existing_ordinary_import(app, lib, tmp_path):
+    pdf = make_pdf(tmp_path / "previously-imported.pdf", pages=40)
+    ordinary = app.ingest.ingest_path(pdf, use_ai=False, lookup_metadata=False, privacy="restricted")
+    _, before, _ = app.notes.read(ordinary.note["id"])
+
+    doc_id = add(lib, pdf, mode="reference", index_existing=True, privacy="public")
+    assert states(app) == ["completed"]
+    doc = lib.get(doc_id)
+    assert doc["privacy"] == "restricted" and doc["pages_read"] == 40
+    assert doc["note_id"] != ordinary.note["id"]
+    assert app.notes.read(ordinary.note["id"])[1] == before
+    assert lib.add_file(pdf, mode="reference", index_existing=True)["duplicate"]

@@ -718,3 +718,16 @@ a.list-row:hover { background: rgba(148, 180, 220, 0.06); text-decoration: none;
 .remote-access details { margin: 8px 0; }
 .remote-access .list.compact li { padding: 4px 0; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+
+.book-passages details { margin-block: .6rem; }
+.book-passages summary { cursor: pointer; }
+.book-passages blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.relationship-panel h2 { padding-right: 32px; }
+.relationship-endpoints { display: grid; gap: 6px; margin-block: 16px; overflow-wrap: anywhere; }
+.relationship-endpoints > a { font-size: 16px; font-weight: 600; }
+.relationship-label { color: var(--text-2); }
+.relationship-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+.relationship-facts dt { color: var(--text-3); }
+.relationship-facts dd { margin: 0; overflow-wrap: anywhere; }
+.relationship-evidence, .relationship-sources { overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "modes": {
+    "eco": {"concurrent": 0, "total": 0},
+    "standard": {"concurrent": 3, "total": 4},
+    "command": {"concurrent": 4, "total": 8}
+  }
+}

@@ -168,6 +168,29 @@ From the SYNAPSE folder in PowerShell (`.\synapse.cmd …`) or Command Prompt (`
 
 `synapse --help` and `synapse <command> --help` list everything.
 
+### Import and ask from a book
+
+From the SYNAPSE computer, import a PDF or EPUB with the library command. On Windows use
+`.\synapse.cmd` in place of `synapse`.
+
+```sh
+synapse library import "/path/to/textbook.pdf"
+synapse library status BOOK_ID
+synapse ask --book BOOK_ID "What does the book say about this topic?"
+```
+
+Keep the SYNAPSE server running while the import processes. Status reports searchable pages and
+pages without text or with errors. Use `--reference` to read the file in place or
+`--index-existing` to build a page index for an ordinary import while preserving its original note.
+Keep reference files in place after import.
+
+In Ask, select the book under **Question options → Evidence**. Click a citation to inspect the exact
+retrieved excerpt with its page label and section. Book-only questions run locally in private
+sessions, with no prior conversations, other notes or external research as evidence. The built-in
+extractive provider can quote indexed passages without a language model.
+
+See [known issues](KNOWN_ISSUES.md) for current library backup and scale limits.
+
 ## Where your data lives
 
 - **The vault** (default `C:\Users\<you>\SYNAPSE Vault`) holds everything that matters, as Markdown files.

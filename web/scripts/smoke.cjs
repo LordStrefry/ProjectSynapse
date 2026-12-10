@@ -116,6 +116,13 @@ async function main() {
   ].join("\n"), HOME], { cwd: ROOT, encoding: "utf8" });
   if (seed.status !== 0) throw new Error(`could not add the review item:\n${seed.stdout}\n${seed.stderr}`);
 
+  const graphFixtures = path.join(VAULT, "01 - Knowledge");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas Target.md"),
+    "---\ntype: concept\n---\n# Atlas Target\n## Relationships\n" +
+    "- caused_by:: [[Atlas Origin]] [status:: proposed] [by:: ai] [evidence:: Bench annotation] [sources:: Atlas source]\n");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas Origin.md"), "---\ntype: concept\n---\n# Atlas Origin\n");
+  fs.writeFileSync(path.join(graphFixtures, "Atlas source.md"), "---\ntype: source\n---\n# Atlas source\n");
+
   const port = await freePort();
   server = spawn(PYTHON, ["-m", "synapse_os", "--home", HOME, "start", "--no-browser", "--port", String(port)], {
     cwd: ROOT,
@@ -233,6 +240,38 @@ async function main() {
     await page.getByLabel("Find a note").fill(TITLE);
     await page.keyboard.press("Enter");
     await page.locator('[aria-label="Selected note"]', { hasText: TITLE }).waitFor({ timeout: 15000 });
+  });
+
+  await check("inspect a graph relationship and follow its evidence note", async () => {
+    await page.getByLabel("Find a note").fill("Atlas Target");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: /Inspect relationship with Atlas Origin/ }).click();
+    const panel = page.getByRole("complementary", { name: "Relationship details" });
+    await panel.getByText("Bench annotation", { exact: true }).waitFor();
+    await panel.getByText("Proposed", { exact: true }).waitFor();
+    await panel.getByText("AI", { exact: true }).waitFor();
+    const endpoints = await panel.locator(".relationship-endpoints a").allTextContents();
+    if (endpoints.join(",") !== "Atlas Origin,Atlas Target") throw new Error("the relationship direction was reversed");
+    await panel.getByRole("link", { name: "Atlas source", exact: true }).click();
+    await page.getByRole("heading", { name: "Atlas source", exact: true }).waitFor();
+
+    // A two-node focus view with a saved horizontal layout puts the edge at the canvas midpoint.
+    const { nodes } = await api("/api/graph/subgraph");
+    const origin = nodes.find((node) => node.title === "Atlas Origin");
+    const target = nodes.find((node) => node.title === "Atlas Target");
+    const response = await page.request.put(base + "/api/graph/positions", {
+      headers: { "X-SYNAPSE": "1" },
+      data: { positions: [{ id: origin.id, x: -100, y: 0 }, { id: target.id, x: 100, y: 0 }] },
+    });
+    if (!response.ok()) throw new Error("could not set the graph fixture positions");
+    await page.goto(`${base}/graph?focus=${target.id}`);
+    const canvas = page.locator(".graph-canvas");
+    await canvas.locator("canvas").first().waitFor();
+    await page.getByRole("complementary", { name: "Selected note" }).getByRole("heading", { name: "Atlas Target" }).waitFor();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    const bounds = await canvas.boundingBox();
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await panel.getByText("Bench annotation", { exact: true }).waitFor({ timeout: 5000 });
   });
 
   await check("queue research, pause it, resume it and cancel it", async () => {
@@ -366,6 +405,44 @@ async function main() {
     const { results } = await api(`/api/search?q=${encodeURIComponent(TITLE)}`);
     if (results.some((r) => r.id === noteId || r.title === TITLE)) throw new Error("search still finds the note");
     return noteId;
+  });
+
+  await check("import a book from the CLI and open a selected page citation in Ask", async () => {
+    const pdf = path.join(TMP, "smoke-book.pdf");
+    const make = spawnSync(PYTHON, ["-c", [
+      "import sys",
+      "from tests.books import make_pdf",
+      "make_pdf(sys.argv[1], pages=45, title='Smoke Test Book')",
+    ].join("\n"), pdf], { cwd: ROOT, encoding: "utf8" });
+    if (make.status !== 0) throw new Error(`could not generate the synthetic PDF: ${make.stderr}`);
+    const imported = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "library", "import", pdf, "--json"], {
+      cwd: ROOT, encoding: "utf8",
+    });
+    if (imported.status !== 0) throw new Error(`could not queue the book: ${imported.stderr}`);
+    const id = JSON.parse(imported.stdout).doc.id;
+    await page.getByRole("link", { name: "Ask SYNAPSE", exact: true }).click();
+    const evidence = page.getByRole("combobox", { name: "Evidence", exact: true });
+    if (!(await evidence.isVisible())) {
+      await page.getByRole("button", { name: "Question options" }).click();
+    }
+    await evidence.locator(`option[value="${id}"]`).waitFor({ state: "attached", timeout: 30000 });
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const status = spawnSync(PYTHON, ["-m", "synapse_os", "--home", HOME, "library", "status", id, "--json"], {
+        cwd: ROOT, encoding: "utf8",
+      });
+      if (status.status !== 0) throw new Error(`could not read book status: ${status.stderr}`);
+      if (JSON.parse(status.stdout).pages_read >= 43) break;
+      if (Date.now() >= deadline) throw new Error("the target page was not indexed");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    await evidence.selectOption({ value: id });
+    await page.getByRole("textbox", { name: "Your question", exact: true }).fill("zeta0042");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator(".answer a[data-cite='N1']").click({ timeout: 15000 });
+    const open = page.locator(".book-passages details[open]");
+    await open.getByText("p. 39 (PDF page 43)", { exact: false }).waitFor();
+    await open.getByText("This page discusses topic0 and the token zeta0042.", { exact: false }).waitFor();
   });
 
   await check("no page errors, console errors or server errors", async () => {

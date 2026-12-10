@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import PRIVACY_ORDER
-from ..util import parse_iso, utcnow
+from ..util import loads, parse_iso, utcnow
 from .store import LibraryStore
 
 log = logging.getLogger(__name__)
@@ -245,7 +245,7 @@ class LibraryService:
     def add_file(self, path: str | Path, *, filename: str | None = None, mode: str = "copy",
                  privacy: str | None = None, project: str | None = None, title: str | None = None,
                  source: str = "local", origin: str = "user", when: str | None = None, run_now: bool = False,
-                 device: str | None = None) -> dict:
+                 device: str | None = None, index_existing: bool = False) -> dict:
         """Register one PDF or EPUB and queue its import.
 
         ``mode``: ``copy`` keeps a copy in SYNAPSE's library folder; ``reference`` reads the file where it is (it is
@@ -289,6 +289,18 @@ class LibraryService:
         else:
             sha = sha256_file(src)
         dup = self.duplicate_of(sha)
+        if dup and dup["where"] == "documents" and index_existing:
+            from ..config import privacy_rank
+
+            old_note = self.app.notes.get_row(dup["note_id"])
+            privacy = max((privacy, old_note["privacy"]), key=privacy_rank)
+            old_projects = loads(old_note["projects"], [])
+            if len(old_projects) > 1 or (old_projects and project_id and project_id not in old_projects):
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+                raise LibraryError("The existing note has conflicting project membership. Keep the original import.")
+            project_id = project_id or next(iter(old_projects), None)
+            dup = None
         if dup is not None:
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
@@ -664,7 +676,17 @@ class LibraryService:
         """The best pages of the book behind ``note_id`` for a query, each cut to a window around the match (for
         answers that cite pages)."""
         doc = self.store.doc_by_note(note_id)
-        if doc is None or doc["status"] == "removed" or not doc["passages"]:
+        return self._passages(doc, expr, limit, width)
+
+    def document_passages(self, doc_id: str, expr: str | None, *, limit: int = 6) -> list[dict]:
+        """Retrieve only indexed pages from one explicitly selected document."""
+        doc = self.store.doc(doc_id)
+        if doc is None or doc["status"] == "removed":
+            raise LookupError(f"No imported book with ID {doc_id}.")
+        return self._passages(doc, expr, limit, 900)
+
+    def _passages(self, doc: dict | None, expr: str | None, limit: int, width: int) -> list[dict]:
+        if not expr or doc is None or doc["status"] not in ("reading", "queued", "done") or not doc["passages"]:
             return []
         terms = re.findall(r'"([^"]+)"', expr or "")
         hits = self.store.search(expr, limit=limit * 6, allowed={doc["seq"]})
@@ -676,6 +698,7 @@ class LibraryService:
             info = self.page_info(doc, hit["page"])
             text = self.store.page_text(doc["seq"], hit["page"])
             out.append({"page": hit["page"], "page_name": info["name"], "section": info["section"],
+                        "label": info["label"], "kind": doc["kind"], "note_id": doc["note_id"],
                         "text": excerpt(text, terms, width), "doc_id": doc["id"],
                         "title": doc["title"] or doc["original_name"]})
             if len(out) >= limit:

@@ -248,11 +248,17 @@ class LibraryStore:
     def search(self, expr: str, *, limit: int = 40, allowed: set[int] | None = None) -> list[dict]:
         """Best-matching passages for an FTS5 expression, best first. ``allowed`` limits it to those document seqs
         (privacy and status are decided by the caller, who knows the documents)."""
-        fetch = limit * (8 if allowed is not None else 1)
+        params = [expr]
+        scope = ""
+        if allowed is not None and len(allowed) == 1:
+            seq = next(iter(allowed))
+            scope = " AND rowid >= ? AND rowid < ?"
+            params.extend((rowid(seq, 0), rowid(seq + 1, 0)))
+        fetch = limit * (8 if allowed is not None and not scope else 1)
         try:
             rows = self.db.query(
                 "SELECT rowid AS rid, snippet(passages, 0, char(2), char(3), ' … ', 24) AS snip, bm25(passages) AS bm "
-                "FROM passages WHERE passages MATCH ? ORDER BY bm LIMIT ?", (expr, fetch))
+                f"FROM passages WHERE passages MATCH ?{scope} ORDER BY bm LIMIT ?", (*params, fetch))
         except Exception as exc:  # noqa: BLE001 - a malformed expression finds nothing rather than failing a search
             log.debug("library search failed (%s): %s", expr, exc)
             return []
