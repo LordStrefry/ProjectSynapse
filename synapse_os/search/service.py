@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 
 # Score fusion. Keyword scores are BM25 normalised to the best hit of the query; semantic similarities are
 # calibrated per embedder family (lexical hash vectors produce much lower cosines than neural models).
+# A note that belongs to the project a question is asked in ranks higher (it is not the only thing searched).
+PROJECT_BOOST = 1.35
+PROJECT_BONUS = 0.05
 W_KEYWORD = 0.55
 W_SEMANTIC = {"lexical": 0.25, "neural": 0.45}
 W_NAME = {"title": 0.6, "alias": 0.5, "file": 0.4}
@@ -512,23 +515,56 @@ class SearchService:
         ranked = sorted(rows, key=score, reverse=True)[:n]
         return [{"chunk_id": r["id"], "heading": r["heading"], "text": r["text"]} for r in ranked]
 
+    def project_members(self, project: str, privacy_max: str | None = None) -> set[str]:
+        """The project note and every note that belongs to it (frontmatter ``projects`` or a relevant_to link)."""
+        pq = parse_query("")
+        pq.projects = [project]
+        return self._allowed(pq, privacy_max)
+
     def retrieve(self, question: str, *, k_notes: int = 6, k_claims: int = 10, k_memories: int = 8,
                  k_messages: int = 5, privacy_max: str | None = None, exclude_conversation: str | None = None,
-                 project: str | None = None) -> dict:
-        """Gather what the vault already knows about a question (step 2-3 of the research pipeline)."""
-        filters = {"projects": [project]} if project else None
-        notes = self.search(question, limit=k_notes, privacy_max=privacy_max, filters=filters)
-        for item in notes["results"]:
+                 project: str | None = None, hidden_ids: set[str] | None = None,
+                 hidden_conversations: set[str] | None = None) -> dict:
+        """Gather what the vault already knows about a question (step 2-3 of the research pipeline).
+
+        With a project, the project's own notes are ranked higher but the rest of the vault stays available:
+        knowledge from other projects is shared, not walled off. ``hidden_ids`` / ``hidden_conversations``
+        (notes of isolated projects) are left out entirely.
+        """
+        hidden = set(hidden_ids or ())
+        hidden_convs = set(hidden_conversations or ())
+        pool = k_notes * 2 + len(hidden)
+        notes = self.search(question, limit=pool, privacy_max=privacy_max)
+        results = [r for r in notes["results"] if r["id"] not in hidden]
+        if project:
+            members = self.project_members(project, privacy_max)
+            scoped = self.search(question, limit=k_notes, privacy_max=privacy_max, filters={"projects": [project]})
+            seen = {r["id"] for r in results}
+            results += [r for r in scoped["results"] if r["id"] not in seen and r["id"] not in hidden]
+            for r in results:
+                if r["id"] in members:
+                    r["raw_score"] = r.get("raw_score", r.get("score", 0)) * PROJECT_BOOST + PROJECT_BONUS
+                    r["reasons"] = [*r.get("reasons", []), {"kind": "project", "detail": "part of this project"}]
+            results.sort(key=lambda r: -float(r.get("raw_score", r.get("score", 0)) or 0))
+            top = max((float(r.get("raw_score") or 0) for r in results), default=0) or 1.0
+            for r in results:
+                r["score"] = round(float(r.get("raw_score") or 0) / top, 4)
+        results = results[:k_notes]
+        for item in results:
             prefer = None
             for reason in item["reasons"]:
                 if reason["kind"] == "semantic":
                     prefer = reason.get("chunk_id")
             item["passages"] = self.best_passages(item["id"], question, n=2, prefer_chunk=prefer)
+        claims = self.search_claims(question, limit=k_claims + 4 if hidden else k_claims, privacy_max=privacy_max)
+        memories = self.search_memories(question, limit=k_memories + 4 if hidden else k_memories, privacy_max=privacy_max)
+        messages = self.search_messages(question, limit=k_messages + 4 if hidden_convs else k_messages,
+                                        exclude_conversation=exclude_conversation)
         return {
             "question": question,
-            "notes": notes["results"],
-            "claims": self.search_claims(question, limit=k_claims, privacy_max=privacy_max),
-            "memories": self.search_memories(question, limit=k_memories, privacy_max=privacy_max),
-            "conversations": self.search_messages(question, limit=k_messages, exclude_conversation=exclude_conversation),
+            "notes": results,
+            "claims": [c for c in claims if c.get("note_id") not in hidden][:k_claims],
+            "memories": [m for m in memories if m.get("note_id") not in hidden][:k_memories],
+            "conversations": [m for m in messages if m.get("conversation_id") not in hidden_convs][:k_messages],
             "semantic_model": notes["semantic_model"],
         }

@@ -90,6 +90,11 @@ _FIELD_START_RE = re.compile(r"\[([A-Za-z_][\w\-]*)::\s*")
 _SR_COMMENT_RE = re.compile(r"<!--SR:!(\d{4}-\d{2}-\d{2}),(\d+),(\d+)-->")
 _CALLOUT_RE = re.compile(r"^>\s*\[!(\w+)\][+-]?\s*(.*)$")
 _DUE_RE = re.compile(r"(?:📅\s*(\d{4}-\d{2}-\d{2})|\[due::\s*(\d{4}-\d{2}-\d{2})\])")
+# Obsidian Tasks writes the date a task was done as "✅ 2026-01-31"; Dataview's task format uses [completion:: ...].
+DONE_DATE_RE = re.compile(r"(?:✅\s*(\d{4}-\d{2}-\d{2})|\[completion::\s*(\d{4}-\d{2}-\d{2})\])")
+# A checkbox under one of these headings is a milestone or an objective of a project, not a to-do.
+TASK_SECTION_KINDS = {"milestones": "milestone", "milestone": "milestone", "objectives": "objective",
+                      "objective": "objective", "goals": "objective", "goal": "objective"}
 
 
 # ============================================================================ frontmatter
@@ -420,6 +425,17 @@ class Task:
     done: bool
     due: str | None
     line: int
+
+
+def task_kind(sections: list[Section], line: int) -> str:
+    """"milestone" or "objective" for a checkbox under such a heading (at any depth below it), else "task"."""
+    containing = sorted((sec for sec in sections if sec.level >= 2 and sec.start <= line < sec.end),
+                        key=lambda sec: -sec.level)
+    for sec in containing:
+        kind = TASK_SECTION_KINDS.get(sec.title.strip().lower())
+        if kind:
+            return kind
+    return "task"
 
 
 @dataclass

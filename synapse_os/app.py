@@ -136,6 +136,12 @@ class Synapse:
         return CurationService(self)
 
     @cached_property
+    def projects(self):
+        from .knowledge.projects import ProjectService
+
+        return ProjectService(self)
+
+    @cached_property
     def voice(self):
         from .voice import VoiceService
 

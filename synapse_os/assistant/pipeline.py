@@ -122,6 +122,7 @@ class _Run:
         self.follow_ups: list[dict] = []
         self.memory_suggestions: list[dict] = []
         self.withheld_private = 0
+        self.project: dict | None = None
 
     # ------------------------------------------------------------------ events & tracing
     def emit(self, kind: str, data: dict) -> None:
@@ -213,13 +214,29 @@ class _Run:
             detail += " · personal-memory request"
         self.end("interpret", "done", detail)
 
+    def _resolve_project(self, ref: str | None) -> None:
+        if not ref:
+            return
+        row = self.app.projects.resolve(ref)
+        if row is None:
+            self.warn(f"There is no project called “{ref}”, so this question was asked without a project.")
+            return
+        self.project = {"id": row["id"], "title": row["title"], "path": row["path"], "privacy": row["privacy"],
+                        "link": f"[[{link_target(row['path'])}]]"}
+
     def _conversation(self) -> None:
         conv_svc = self.a.conversations
         if self.o.conversation_id:
             self.conv = conv_svc.get(self.o.conversation_id)
+            # A follow-up stays in the conversation's project unless another one is named.
+            self._resolve_project(self.o.project or self.conv.get("project_id"))
+            if self.project and self.conv.get("project_id") != self.project["id"]:
+                conv_svc.update(self.conv["id"], project_id=self.project["id"])
+                self.conv = conv_svc.get(self.conv["id"])
         else:
+            self._resolve_project(self.o.project)
             self.conv = conv_svc.create(title=truncate(self.q, 80), agent=self.agent.key, mode=self.mode.key,
-                                        private=self.o.private, project_id=self.o.project)
+                                        private=self.o.private, project_id=self.project["id"] if self.project else None)
         self.cid = self.conv["id"]
         self.private = bool(self.conv["private"])
         self.history = conv_svc.recent_turns(self.cid, 6)
@@ -292,8 +309,11 @@ class _Run:
             self.end("retrieve", "skipped", "SENTINEL answers from the system status report only")
             return
         search = self.app.search
+        project_id = self.project["id"] if self.project else None
+        # Notes that belong only to *other* isolated projects never reach the AI's context.
+        hidden, hidden_conversations = self.app.projects.hidden_scope(project_id)
         bundle = search.retrieve(self.q, privacy_max=self.privacy_max, exclude_conversation=self.cid,
-                                 project=self.o.project)
+                                 project=project_id, hidden_ids=hidden, hidden_conversations=hidden_conversations)
         if self.privacy_max:
             full = search.search(self.q, limit=6)
             withheld = [r for r in full["results"] if privacy_rank(r.get("privacy")) > privacy_rank(self.privacy_max)]
@@ -309,11 +329,19 @@ class _Run:
                 order.append(note_id)
             return items[note_id]
 
+        if self.project:
+            p = self.project
+            if self.privacy_max and privacy_rank(p["privacy"]) > privacy_rank(self.privacy_max):
+                self.withheld_private += 1
+            else:
+                it = item_for(p["id"], p["title"], "project", p["path"], p["privacy"], None)
+                it["parts"].append(self.app.projects.brief(p["id"]))
+                it["why"] = ["project"]
         for note in bundle["notes"]:
             it = item_for(note["id"], note["title"], note["type"], note["path"], note.get("privacy"), note.get("status"))
             texts = [p["text"] for p in note.get("passages") or []] or [note.get("snippet") or note.get("summary") or ""]
             it["parts"].extend(truncate(t, 900) for t in texts if t)
-            it["why"] = [r.get("kind") for r in note.get("reasons", [])]
+            it["why"] = list(dict.fromkeys([*it["why"], *(r.get("kind") for r in note.get("reasons", []))]))
         for claim in bundle["claims"]:
             if self.privacy_max and privacy_rank(claim.get("privacy")) > privacy_rank(self.privacy_max):
                 continue
@@ -599,7 +627,8 @@ class _Run:
                              for n in c.sources if n in by_n and by_n[n].get("note_id")]
                 change = integ.ensure_concept(spec, origin=conv_ref["id"], origin_link=conv_link, by=by,
                                               provider_label=provider_label, privacy=note_privacy,
-                                              source_ids=list(dict.fromkeys(cited_ids)) or None)
+                                              source_ids=list(dict.fromkeys(cited_ids)) or None,
+                                              projects=[self.project["link"]] if self.project else None)
                 changes[change.id] = change
                 for key in keys:
                     name_map[key] = {"id": change.id, "title": change.title, "path": change.path, "names": names}
@@ -683,7 +712,8 @@ class _Run:
         summary = self.extraction.summary or f"Asked: {truncate(self.q, 220)}"
         ref = notes.create(note_type="conversation", title=title, summary=summary,
                            frontmatter={"id": self.cid, "agent": self.agent.key, "mode": self.mode.key,
-                                        "conversation": self.cid, "project": self.o.project},
+                                        "conversation": self.cid,
+                                        "projects": [self.project["link"]] if self.project else None},
                            privacy=privacy, history="Conversation started")
         self.a.conversations.update(self.cid, note_id=ref.id, note_path=ref.path, title=title.split(" ", 1)[-1],
                                     summary=summary)
@@ -807,6 +837,7 @@ class _Run:
             "mode": {"key": self.mode.key, "label": self.mode.label},
             "level": self.level,
             "private": self.private,
+            "project": {"id": self.project["id"], "title": self.project["title"]} if self.project else None,
             "provider": attribution,
             "sources": self.meta["sources"],
             "notes_used": self.meta["notes_used"],

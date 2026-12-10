@@ -21,7 +21,8 @@ from ..events import EventBus
 from ..schema import relation_info, resolve_relation
 from ..util import dumps, iso, normalize_name, sha256_text, short_hash, stable_id, utcnow
 from .fs import VaultFS
-from .markdown import ParsedNote, as_list, link_name, parse_note, strip_markdown
+from .markdown import DONE_DATE_RE as _DONE_DATE_RE
+from .markdown import ParsedNote, as_list, link_name, parse_note, strip_markdown, task_kind
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,63}$")
 _CONFLICT_NAME_RE = re.compile(r"(?i)(sync-conflict|conflicted copy|\(conflict\)|\bconflict \d|\.conflict)")
 CHUNK_TARGET = 1100
 # Bump when the layout of derived tables changes; startup then rebuilds them from the vault.
-DERIVED_VERSION = 4
+DERIVED_VERSION = 5
 
 
 @dataclass
@@ -225,7 +226,9 @@ class Indexer:
         if domain and domain not in domains:
             domains.insert(0, domain)
         aliases = [str(a) for a in as_list(fm.get("aliases"))]
-        projects = [str(p) for p in as_list(fm.get("projects"))]
+        # "project:" (singular) is accepted too: people write it by hand, and older conversation notes used it.
+        projects = list(dict.fromkeys(str(p) for p in [*as_list(fm.get("projects")), *as_list(fm.get("project"))]
+                                      if str(p).strip()))
         created = fm.get("created") or iso(utcnow())
         updated = fm.get("updated") or created
         word_count = len(parsed.plain_text.split())
@@ -341,8 +344,11 @@ class Indexer:
             conn.execute("INSERT OR REPLACE INTO questions(id, note_id, text, answered, line) VALUES(?,?,?,?,?)",
                          (qid, note_id, q.text, int(q.answered), q.line))
         for t in parsed.tasks:
-            conn.execute("INSERT OR REPLACE INTO tasks(id, note_id, text, done, due, line) VALUES(?,?,?,?,?,?)",
-                         (f"{note_id}#T{t.line}", note_id, t.text, int(t.done), t.due, t.line))
+            done_m = _DONE_DATE_RE.search(t.text)
+            conn.execute(
+                "INSERT OR REPLACE INTO tasks(id, note_id, text, done, due, line, kind, completed) VALUES(?,?,?,?,?,?,?,?)",
+                (f"{note_id}#T{t.line}", note_id, t.text, int(t.done), t.due, t.line,
+                 task_kind(parsed.sections, t.line), (done_m.group(1) or done_m.group(2)) if done_m else None))
 
         if note_type in ("source", "document"):
             self._insert_source(note_id, parsed)

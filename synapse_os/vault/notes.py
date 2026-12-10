@@ -127,7 +127,9 @@ class NoteService:
         doc = NoteDocument(fm, f"# {title}\n")
         doc._fm_dirty = True
         if body_prefix:
-            doc.lines.extend(["", *body_prefix.rstrip("\n").split("\n")])
+            while doc.lines and doc.lines[-1] == "":
+                doc.lines.pop()
+            doc.lines.extend(["", *body_prefix.strip("\n").split("\n")])
         if summary:
             doc.set_summary(summary, label=summary_label)
         for key in ("notes", "claims", "relationships", "questions", "sources", "history"):

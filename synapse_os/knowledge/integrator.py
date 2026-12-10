@@ -196,7 +196,8 @@ class KnowledgeIntegrator:
         return None
 
     def ensure_concept(self, spec: ConceptSpec, *, origin: str | None, origin_link: str | None, by: str,
-                       provider_label: str, privacy: str, source_ids: list[str] | None = None) -> NoteChange:
+                       provider_label: str, privacy: str, source_ids: list[str] | None = None,
+                       projects: list[str] | None = None) -> NoteChange:
         row = self.find_concept(spec.name, spec.aliases)
         if row is not None:
             change = NoteChange(row["id"], row["title"], row["path"], row["type"], False)
@@ -217,7 +218,7 @@ class KnowledgeIntegrator:
             title=spec.name, summary=summary, summary_label=label,
             frontmatter={"aliases": spec.aliases, "domain": domains[0] if domains else None, "domains": domains,
                          "status": "ai-generated", "origin": origin, "sources": source_ids or None,
-                         "created_by": by},
+                         "projects": projects or None, "created_by": by},
             privacy=privacy, extra_sections=[("Notes", "")],
             history=(f"Created from {origin_link} ({provider_label})" if origin_link else f"Created ({provider_label})"),
         )
