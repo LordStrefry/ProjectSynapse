@@ -132,4 +132,13 @@ def serve(core, *, host: str, port: int, log_level: str = "warning", on_started=
                 log.exception("startup callback failed")
 
         server.startup = startup  # type: ignore[method-assign]
-    server.run()
+    from ..proclock import ProcessLock
+
+    # Tells other SYNAPSE processes (the MCP server Claude starts) that a server with a file watcher is running.
+    lock = ProcessLock(core.paths.run_dir / "server.lock")
+    held = lock.acquire()
+    try:
+        server.run()
+    finally:
+        if held:
+            lock.release()

@@ -2,18 +2,21 @@
 
 Jobs run in a small thread pool. Their state lives in the ``jobs`` table so the interface can show
 progress, and a job interrupted by a shutdown is marked as such on the next start instead of being
-reported as still running.
+reported as still running. Several processes share the database (web server, command line, MCP server), so a
+job is only declared interrupted when the process that owned it no longer holds its lock file.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_for_futures
 from typing import Any, Callable
 
+from .proclock import ProcessLock, is_alive
 from .util import dumps, iso, loads, new_id
 
 log = logging.getLogger(__name__)
@@ -28,14 +31,36 @@ class JobManager:
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="synapse-job")
         self._lock = threading.Lock()
         self._running: set[Future] = set()
-        self.db.execute("UPDATE jobs SET status = 'interrupted', finished = ?, error = 'SYNAPSE was stopped while this "
-                        "job was running' WHERE status IN ('queued', 'running')", (iso(),))
+        self._run_dir = app.paths.run_dir
+        self.owner = f"{os.getpid()}-{new_id('p', 6)[2:]}"
+        self._lock_file = ProcessLock(self._run_dir / f"jobs-{self.owner}.lock")
+        if not self._lock_file.acquire():  # pragma: no cover - a fresh random name cannot be locked already
+            raise RuntimeError("could not take the job lock file")
+        self._recover()
+
+    def _recover(self) -> None:
+        """Mark jobs whose process has gone as interrupted; leave other live processes' jobs alone."""
+        rows = self.db.query("SELECT id, owner FROM jobs WHERE status IN ('queued', 'running')")
+        dead = [r["id"] for r in rows
+                if r["owner"] != self.owner and not (r["owner"] and is_alive(self._run_dir / f"jobs-{r['owner']}.lock"))]
+        for job_id in dead:
+            self.db.execute("UPDATE jobs SET status = 'interrupted', finished = ?, error = 'SYNAPSE was stopped while "
+                            "this job was running' WHERE id = ? AND status IN ('queued', 'running')", (iso(), job_id))
+        # Lock files of processes that have exited are left behind only after a crash; tidy them up.
+        if self._run_dir.exists():
+            for path in self._run_dir.glob("jobs-*.lock"):
+                if path != self._lock_file.path and not is_alive(path):
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
 
     def submit(self, kind: str, func: Callable[[Progress], Any], *, params: dict | None = None,
                message: str = "Queued") -> str:
         job_id = new_id("job", 10)
-        self.db.execute("INSERT INTO jobs(id, kind, status, progress, message, created, params) VALUES(?,?,?,?,?,?,?)",
-                        (job_id, kind, "queued", 0.0, message, iso(), dumps(params or {})))
+        self.db.execute("INSERT INTO jobs(id, kind, status, progress, message, created, params, owner) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (job_id, kind, "queued", 0.0, message, iso(), dumps(params or {}), self.owner))
         self._publish(job_id)
         future = self._pool.submit(self._run, job_id, func)
         with self._lock:
@@ -50,8 +75,9 @@ class JobManager:
     def run_inline(self, kind: str, func: Callable[[Progress], Any], *, params: dict | None = None) -> dict:
         """Run a job synchronously (CLI and tests) while still recording it."""
         job_id = new_id("job", 10)
-        self.db.execute("INSERT INTO jobs(id, kind, status, progress, message, created, params) VALUES(?,?,?,?,?,?,?)",
-                        (job_id, kind, "queued", 0.0, "Starting", iso(), dumps(params or {})))
+        self.db.execute("INSERT INTO jobs(id, kind, status, progress, message, created, params, owner) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (job_id, kind, "queued", 0.0, "Starting", iso(), dumps(params or {}), self.owner))
         self._run(job_id, func)
         return self.get(job_id)
 
@@ -106,3 +132,7 @@ class JobManager:
             running = [f for f in self._running if not f.done()]
         if running and timeout > 0:
             wait_for_futures(running, timeout=timeout)
+        if all(f.done() for f in running):
+            # Nothing of ours is still running: give up the lock now. Otherwise the operating system releases it
+            # when the process exits, and the next SYNAPSE process marks the leftover jobs as interrupted.
+            self._lock_file.release()

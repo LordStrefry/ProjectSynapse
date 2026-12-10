@@ -234,7 +234,44 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    """Run the MCP server for Claude Desktop / Claude Code, or print how to connect it."""
+    import json
+    import sys
+    from pathlib import Path
+
+    if args.config:
+        from .app import Synapse
+
+        app = Synapse(args.home)
+        # The interpreter path as it is, not resolved: a virtual environment's python is a link to the base
+        # interpreter, which does not have SYNAPSE's packages. --home is explicit because Claude Desktop starts the
+        # server without this shell's environment variables.
+        python = str(Path(sys.executable).absolute())
+        launch = [python, "-m", "synapse_os", "--home", str(app.paths.home.absolute()), "mcp"]
+        desktop = {"mcpServers": {"synapse": {"command": launch[0], "args": launch[1:]}}}
+        print("SYNAPSE MCP server — use your own Claude plan with your knowledge base (no API key, no extra cost).\n")
+        print("Claude Desktop: Settings → Developer → Edit Config, add this to claude_desktop_config.json, restart:\n")
+        print(json.dumps(desktop, indent=2))
+        print("\nClaude Code (from any folder):\n")
+        quoted = " ".join(f'"{part}"' if " " in part else part for part in launch)
+        print(f"  claude mcp add --scope user synapse -- {quoted}")
+        allowed = ", ".join(app.config.privacy.external_ai_allowed)
+        print(f"\nClaude will see notes classed: {allowed}. Others are withheld (Settings → Privacy).")
+        print(f"Saving from Claude: {'on' if app.config.mcp.allow_writes else 'off'} (additive only); research: "
+              f"{'on' if app.config.mcp.allow_research else 'off'}.")
+        return 0
+    from .mcp_server import run
+
+    run(args.home)
+    return 0
+
+
 def register(sub) -> None:
+    p = sub.add_parser("mcp", help="MCP server for Claude Desktop / Claude Code (--config shows how to connect)")
+    p.add_argument("--config", action="store_true", help="print the configuration for Claude Desktop and Claude Code")
+    p.set_defaults(func=cmd_mcp)
+
     p = sub.add_parser("start", help="start the SYNAPSE server and open the command center")
     p.add_argument("--host", help="interface to listen on (default 127.0.0.1; 'tailscale' = this computer's tailnet IP)")
     p.add_argument("--port", type=int)

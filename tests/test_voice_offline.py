@@ -362,3 +362,46 @@ def test_offline_api(api, app, monkeypatch):
     assert {i["id"]: i["status"] for i in items} == {"note-api-0001": "created", "q-api-000001": "answered"}
     assert api.get("/api/offline/queue", headers=other).json()["items"] == [], "each device sees its own queue"
     assert api.post("/api/offline/sync", json={"items": [{}] * 201}, headers=phone).status_code == 422
+
+
+def test_jobs_of_another_live_process_are_not_interrupted(app):
+    """The web server, the command line and the MCP server share one database: a new process must not declare
+    another live process's running jobs interrupted, but must clean up after a process that has gone."""
+    import subprocess
+    import textwrap
+
+    from synapse_os.jobs import JobManager
+    from synapse_os.proclock import ProcessLock, is_alive
+
+    run_dir = app.paths.run_dir
+    holder = subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent(f"""
+            import sys, time
+            sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+            from synapse_os.proclock import ProcessLock
+            lock = ProcessLock({str(run_dir / 'jobs-otherproc.lock')!r})
+            assert lock.acquire()
+            print("locked", flush=True)
+            time.sleep(60)
+        """)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        assert is_alive(run_dir / "jobs-otherproc.lock")
+        now = "2026-12-10T00:00:00Z"
+        for job_id, owner in (("job_live", "otherproc"), ("job_gone", "deadproc"), ("job_old", None)):
+            app.db.execute("INSERT INTO jobs(id, kind, status, progress, created, owner) VALUES(?,?,?,?,?,?)",
+                           (job_id, "ingest", "running", 0.5, now, owner))
+        stale = ProcessLock(run_dir / "jobs-deadproc.lock")
+        assert stale.acquire()
+        stale.release(remove=False)  # a crashed process leaves its file behind, unlocked
+        JobManager(app)  # a second process starting up
+        status = {r["id"]: r["status"] for r in app.db.query("SELECT id, status FROM jobs")}
+        assert status == {"job_live": "running", "job_gone": "interrupted", "job_old": "interrupted"}
+        assert not (run_dir / "jobs-deadproc.lock").exists()
+        assert (run_dir / "jobs-otherproc.lock").exists()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert not is_alive(run_dir / "jobs-otherproc.lock")  # the OS released it when the process died
+    JobManager(app)
+    assert app.db.scalar("SELECT status FROM jobs WHERE id = 'job_live'") == "interrupted"

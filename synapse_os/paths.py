@@ -96,6 +96,11 @@ class AppPaths:
         return self.home / "models"
 
     @property
+    def run_dir(self) -> Path:
+        """Lock files of running SYNAPSE processes (see proclock.py)."""
+        return self.home / "run"
+
+    @property
     def exports_dir(self) -> Path:
         """Exports and backup archives prepared for download (removed after a day)."""
         return self.home / "exports"

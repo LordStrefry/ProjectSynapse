@@ -187,6 +187,13 @@ class LearningConfig(BaseModel):
     default_level: Literal["beginner", "undergraduate", "graduate", "professional", "specialist"] = "graduate"
 
 
+class McpConfig(BaseModel):
+    """SYNAPSE as an MCP server for Claude Desktop / Claude Code. What it may share follows
+    privacy.external_ai_allowed, because Claude is an external AI provider."""
+    allow_writes: bool = True     # additive only: new notes, claims, relationships, questions, project entries
+    allow_research: bool = True   # free public scholarly sources, rate-limited
+
+
 class UIConfig(BaseModel):
     reduced_motion: bool = False
     graph_max_nodes: int = 6000
@@ -204,6 +211,7 @@ class SynapseConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
 
     @property
