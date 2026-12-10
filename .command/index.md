@@ -24,3 +24,6 @@
 - [External agent skill review](notes/research/agent-skill-review.md)
 - [Local textbook import and passage citations](notes/session/textbook-citations.md)
 - [Knowledge Atlas relationship inspector](notes/session/knowledge-atlas.md)
+- [Windows desktop deployment and acceptance](notes/task/windows-desktop-validation.md)
+- [Prepare the first Windows desktop deployment](notes/session/windows-desktop-preparation.md)
+- [Windows development release transfer](notes/decision/windows-release-transfer.md)

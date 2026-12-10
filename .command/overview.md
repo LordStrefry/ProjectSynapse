@@ -14,7 +14,9 @@ answers can be traced to evidence and whose data remains portable and recoverabl
 - **Architecture:** [system and ownership map](notes/architecture/system-map.md)
 - **Skills:** [review and registry](../SKILLS.md)
 - **Validation:** [commands, runs and limitations](notes/testing/baseline-validation.md)
-- **Next session:** [Knowledge Atlas handoff](notes/session/knowledge-atlas.md)
+- **Active release gate:** [Windows desktop acceptance](notes/task/windows-desktop-validation.md)
+- **Next session:** [Windows desktop release preparation](notes/session/windows-desktop-preparation.md)
+- **Knowledge Atlas:** [Relationship inspector handoff](notes/session/knowledge-atlas.md)
 - **Textbook workflow:** [Local import and passage citations](notes/session/textbook-citations.md)
 - **COMMAND update:** [boardroom and decision tracking handoff](notes/session/command-upstream-update.md)
 
