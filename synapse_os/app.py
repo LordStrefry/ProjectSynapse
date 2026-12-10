@@ -98,6 +98,12 @@ class Synapse:
 
         return SearchService(self.db, self.config)
 
+    @cached_property
+    def jobs(self):
+        from .jobs import JobManager
+
+        return JobManager(self)
+
     # ------------------------------------------------------------------ lifecycle
     def save_config(self) -> None:
         save_config(self.paths, self.config)
@@ -165,4 +171,6 @@ class Synapse:
             self._watcher = None
         for worker in self._workers:
             worker.join(timeout=3)
+        if "jobs" in self.__dict__:
+            self.jobs.shutdown()
         self.db.close()

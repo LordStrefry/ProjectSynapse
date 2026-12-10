@@ -52,7 +52,7 @@ def cmd_init(args) -> int:
         app.config.vault.path = str(vault)
     app.save_config()
     created = app.init_vault()
-    report = app.indexer.full_scan()
+    report = app.refresh_index()
     print(f"SYNAPSE home : {app.paths.home}")
     print(f"Vault        : {app.config.vault_path}")
     print(f"Created      : {len(created)} files/folders")
@@ -261,9 +261,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _register_extensions(sub) -> None:
     """Commands provided by optional subsystems register themselves here."""
-    from . import cli_extra
+    from . import cli_extra, cli_server
 
     cli_extra.register(sub)
+    cli_server.register(sub)
 
 
 def main(argv: list[str] | None = None) -> int:
