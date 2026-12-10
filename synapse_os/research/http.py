@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -40,6 +42,19 @@ HOST_INTERVALS = {
     "api.fda.gov": 0.3,
 }
 DEFAULT_INTERVAL = 0.5
+
+# Set while serving a private conversation: requests are still logged (host and purpose) but without
+# their query text, and responses are not written to the on-disk cache.
+PRIVATE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar("synapse_private_scope", default=False)
+
+
+@contextlib.contextmanager
+def private_scope(active: bool = True):
+    token = PRIVATE_SCOPE.set(bool(active))
+    try:
+        yield
+    finally:
+        PRIVATE_SCOPE.reset(token)
 
 
 class NetworkUnavailable(RuntimeError):
@@ -158,12 +173,15 @@ class PoliteClient:
             summary: str = "", ttl_hours: float | None = None, check_robots: bool = False,
             interval: float | None = None, retries: int = 1, secret_params: tuple[str, ...] = ()) -> Response:
         full = url + ("?" + urlencode(params, doseq=True) if params else "")
+        private = PRIVATE_SCOPE.get()
         logged_url = full
         if secret_params and params:
             redacted = {k: ("***" if k in secret_params else v) for k, v in params.items()}
             logged_url = url + "?" + urlencode(redacted, doseq=True)
         key = self.cache_key("GET", logged_url, None)
         ttl = self.config.research.cache_ttl_hours if ttl_hours is None else ttl_hours
+        if private:
+            summary = "(private conversation)"
         if ttl > 0:
             hit = self._cached(key)
             if hit is not None:
@@ -204,7 +222,7 @@ class PoliteClient:
                 raise NetworkUnavailable(f"{host} is blocked by this network's proxy")
             if result.status >= 400:
                 raise SourceHTTPError(result.status, full if not secret_params else logged_url, result.text[:200])
-            if ttl > 0:
+            if ttl > 0 and not private:
                 cached = Response(logged_url if secret_params else result.url, result.status, result.headers, result.body)
                 self._store(key, cached, ttl)
             return result

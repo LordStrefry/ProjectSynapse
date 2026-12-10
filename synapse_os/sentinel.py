@@ -173,7 +173,8 @@ class Sentinel:
         if provider.external:
             if not req.allow_external:
                 return Decision(False, "This request is local-only (private conversation or restricted data).", "local-only")
-            if not self.privacy_allowed_external(req.privacy):
+            approved_private = req.privacy == "private" and getattr(req, "approved_external", False)
+            if not self.privacy_allowed_external(req.privacy) and not approved_private:
                 return Decision(False, f"Content classified '{req.privacy}' is not sent to external AI providers "
                                        f"(allowed: {', '.join(self.config.privacy.external_ai_allowed)}).", "privacy")
             if self.config.privacy.phi_scan and not req.sensitive_ok:

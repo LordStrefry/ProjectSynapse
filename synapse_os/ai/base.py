@@ -28,6 +28,7 @@ class AIRequest:
     json_schema: dict | None = None
     privacy: str = "personal"         # most sensitive privacy class of anything in the request
     sensitive_ok: bool = False        # user explicitly authorised sending flagged identifiers
+    approved_external: bool = False   # user approved sending this "private" request to an external provider
     preferred: str | None = None      # provider the user picked for this request
     allow_external: bool = True       # False: local processing only (private conversations, restricted data)
     purpose: str = ""

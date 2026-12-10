@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import math
 import re
@@ -214,7 +215,7 @@ class ResearchEngine:
                 futures = {}
                 for key in jobs:
                     emit("source.start", {"source": key, "label": self.connectors[key].label})
-                    futures[pool.submit(run, key)] = key
+                    futures[pool.submit(contextvars.copy_context().run, run, key)] = key
                 for fut in as_completed(futures):
                     key = futures[fut]
                     try:

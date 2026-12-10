@@ -83,7 +83,8 @@ _FOOTNOTE_REF_RE = re.compile(r"\[\^([^\]\s]+)\](?!:)")
 _FOOTNOTE_DEF_RE = re.compile(r"^\[\^([^\]\s]+)\]:\s*(.*)$")
 _LIST_ITEM_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _TASK_RE = re.compile(r"^(\s*)[-*+]\s+\[([ xX/\-])\]\s+(.*)$")
-_TAG_RE = re.compile(r"(?<![\w/#&\]\)])#([A-Za-z_][\w/\-]*)")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+_TAG_RE = re.compile(r"(?<![\w/#&\]\)\\])#([A-Za-z_][\w/\-]*)")
 _REL_LINE_RE = re.compile(r"^\s*[-*+]\s+([A-Za-z][A-Za-z0-9_ \-]*?)::\s*(.+)$")
 _FIELD_START_RE = re.compile(r"\[([A-Za-z_][\w\-]*)::\s*")
 _SR_COMMENT_RE = re.compile(r"<!--SR:!(\d{4}-\d{2}-\d{2}),(\d+),(\d+)-->")
@@ -280,6 +281,63 @@ def strip_markdown(text: str) -> str:
     return text.strip()
 
 
+def link_target(path: str) -> str:
+    """The name Obsidian resolves a [[wikilink]] by: the file name without folder or extension."""
+    name = path.rsplit("/", 1)[-1]
+    return name[:-3] if name.lower().endswith(".md") else name
+
+
+def wikilink(path: str, title: str | None = None) -> str:
+    """A link that works in Obsidian even when the note's title contains characters a file name cannot."""
+    target = link_target(path)
+    if not title or normalize_name(title) == normalize_name(target):
+        return f"[[{target}]]"
+    display = re.sub(r"[\[\]|]", "", title).strip()
+    return f"[[{target}|{display}]]" if display else f"[[{target}]]"
+
+
+def embeddable_markdown(text: str, *, min_heading: int = 4) -> str:
+    """Make arbitrary Markdown (an AI answer, a pasted question) safe to embed inside a SYNAPSE note.
+
+    Embedded text must not be able to change the structure of the note around it: headings are demoted
+    below ``min_heading`` (so an answer containing "## Sources" cannot become the note's Sources
+    section), footnote definitions are neutralised, block IDs and frontmatter fences are escaped, and an
+    unclosed code fence is closed.
+    """
+    out = []
+    fence = None
+    for line in (text or "").replace("\r\n", "\n").split("\n"):
+        fm = _FENCE_RE.match(line)
+        if fence:
+            out.append(line)
+            if fm and fm.group(1) == fence:
+                fence = None
+            continue
+        if fm:
+            fence = fm.group(1)
+            out.append(line)
+            continue
+        hm = re.match(r"^(#{1,6})([ \t]+.*)$", line)
+        if hm:
+            level = min(6, max(len(hm.group(1)), min_heading))
+            line = "#" * level + hm.group(2)
+        elif _FOOTNOTE_DEF_RE.match(line):
+            line = "\\" + line
+        elif line.strip() == "---":
+            line = "***"
+        # Checkboxes would become tasks and #words would become tags of the surrounding note.
+        line = _TASK_RE.sub(lambda m: f"{m.group(1)}- {'☑' if m.group(2).lower() == 'x' else '☐'} {m.group(3)}", line)
+        parts = line.split("`")
+        for j in range(0, len(parts), 2):
+            parts[j] = _TAG_RE.sub(lambda m: "\\#" + m.group(1), parts[j])
+        line = "`".join(parts)
+        line = _BLOCK_ID_RE.sub(lambda m: m.group(0).replace("^", "\\^"), line)
+        out.append(line)
+    if fence:
+        out.append(fence)
+    return "\n".join(out).strip("\n")
+
+
 # ============================================================================ parsed structures
 
 @dataclass
@@ -419,7 +477,8 @@ def compute_sections(lines: list[str]) -> list[Section]:
             if later_level <= level:
                 end = later_line
                 break
-        sections.append(Section(section_key(title) if level >= 2 else None, title, level, line_no, line_no + 1, end))
+        # Only level-2/3 headings name SYNAPSE sections; deeper ones belong to embedded content.
+        sections.append(Section(section_key(title) if 2 <= level <= 3 else None, title, level, line_no, line_no + 1, end))
     return sections
 
 
@@ -473,7 +532,7 @@ def parse_note(text: str, path: str = "") -> ParsedNote:
             if "://" not in target:
                 wikilinks.append(WikiLink(target[:-3], None, m.group(1) or None, i, section=sec_key))
         if not _HEADING_RE.match(line):
-            for m in _TAG_RE.finditer(line):
+            for m in _TAG_RE.finditer(_INLINE_CODE_RE.sub(" ", line)):
                 tag = m.group(1).rstrip("/")
                 if not tag.replace("/", "").replace("-", "").replace("_", "").isdigit():
                     tags.append(tag)
@@ -733,6 +792,60 @@ class NoteDocument:
         after = idx + len(new_lines)
         if after < len(self.lines) and self.lines[after].strip() != "" and self.lines[after].lstrip().startswith("#"):
             self.lines.insert(after, "")
+
+    def find_titled_section(self, title: str, level: int = 2) -> Section | None:
+        wanted = normalize_name(title)
+        for sec in self.sections():
+            if sec.level == level and normalize_name(sec.title) == wanted:
+                return sec
+        return None
+
+    def ensure_titled_section(self, title: str, level: int = 2) -> Section:
+        """Find or create a free-form section (e.g. "Transcript"), placed before SYNAPSE's managed sections."""
+        existing = self.find_titled_section(title, level)
+        if existing:
+            return existing
+        insert_at = None
+        for key in ("claims", "relationships", "questions", "sources", "history"):
+            later = self.find_section(key)
+            if later and (insert_at is None or later.heading_line < insert_at):
+                insert_at = later.heading_line
+        block = ["#" * level + f" {title}", ""]
+        if insert_at is None:
+            while self.lines and self.lines[-1].strip() == "":
+                self.lines.pop()
+            self.lines.extend(["", *block])
+        else:
+            if insert_at > 0 and self.lines[insert_at - 1].strip() != "":
+                block.insert(0, "")
+            self.lines[insert_at:insert_at] = block
+        found = self.find_titled_section(title, level)
+        assert found is not None
+        return found
+
+    def append_to_titled_section(self, title: str, new_lines: list[str], level: int = 2) -> None:
+        sec = self.ensure_titled_section(title, level)
+        idx = self._section_insert_index(sec)
+        if new_lines and new_lines[0].lstrip().startswith("#") and (idx == sec.start or self.lines[idx - 1].strip() != ""):
+            new_lines = ["", *new_lines]
+        self.lines[idx:idx] = new_lines
+        after = idx + len(new_lines)
+        if after < len(self.lines) and self.lines[after].strip() != "" and self.lines[after].lstrip().startswith("#"):
+            self.lines.insert(after, "")
+
+    def replace_titled_section(self, title: str, new_lines: list[str], level: int = 2) -> bool:
+        sec = self.ensure_titled_section(title, level)
+        end = sec.end
+        while end > sec.start and self.lines[end - 1].strip() == "":
+            end -= 1
+        current = self.lines[sec.start:end]
+        while current and current[0].strip() == "":
+            current = current[1:]
+        if current == new_lines:
+            return False
+        block = ["", *new_lines] if new_lines else []
+        self.lines[sec.start:end] = block
+        return True
 
     def section_text(self, key: str) -> str:
         sec = self.find_section(key)

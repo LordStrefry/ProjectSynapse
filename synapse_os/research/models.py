@@ -138,12 +138,28 @@ class SourceRecord:
             self.kind, self.peer_reviewed = "article", True
 
     # ------------------------------------------------------------------ presentation
+    @staticmethod
+    def surname(name: str) -> str:
+        """Surname from "Jane Doe", "Doe, Jane" or the citation style "Doe JA" used by PubMed/Europe PMC."""
+        name = (name or "").strip()
+        if "," in name:
+            return name.split(",")[0].strip()
+        parts = name.split()
+        if not parts:
+            return ""
+        if len(parts) >= 2 and re.fullmatch(r"(?:[A-Z]\.?){1,3}", parts[-1]):
+            return " ".join(parts[:-1])
+        return parts[-1]
+
     def short_authors(self) -> str:
         if not self.authors:
             return ""
-        first = self.authors[0].split(",")[0].split()[-1] if " " in self.authors[0] and "," not in self.authors[0] \
-            else self.authors[0].split(",")[0]
-        return first + (" et al." if len(self.authors) > 2 else f" & {self.authors[1].split()[-1]}" if len(self.authors) == 2 else "")
+        first = self.surname(self.authors[0])
+        if len(self.authors) > 2:
+            return first + " et al."
+        if len(self.authors) == 2:
+            return f"{first} & {self.surname(self.authors[1])}"
+        return first
 
     def citation(self) -> str:
         parts = []
