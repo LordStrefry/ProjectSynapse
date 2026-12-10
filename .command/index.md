@@ -21,3 +21,4 @@
 - [Baseline audit retrospective](notes/retrospective/baseline-audit.md)
 - [COMMAND integration handoff](notes/session/command-integration.md)
 - [COMMAND upstream update and boardroom adoption](notes/session/command-upstream-update.md)
+- [External agent skill review](notes/research/agent-skill-review.md)

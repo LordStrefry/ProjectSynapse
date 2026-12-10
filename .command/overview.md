@@ -12,6 +12,7 @@ answers can be traced to evidence and whose data remains portable and recoverabl
   Application homes and scientific vaults belong outside it. Keep public-repository records sanitized.
 - **Active work:** [V0.2 roadmap and release gates](notes/task/v0-2-roadmap.md)
 - **Architecture:** [system and ownership map](notes/architecture/system-map.md)
+- **Skills:** [review and registry](../SKILLS.md)
 - **Validation:** [commands, runs and limitations](notes/testing/baseline-validation.md)
 - **Next session:** [Latest COMMAND handoff](notes/session/command-upstream-update.md)
 
