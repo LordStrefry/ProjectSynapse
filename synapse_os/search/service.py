@@ -321,7 +321,7 @@ class SearchService:
             return
         marks = ",".join("?" * len(seeds))
         rows = self.db.query(
-            f"""SELECT l.src_id, l.dst_id, l.rel, l.kind, l.status, s.title AS src_title, d.title AS dst_title
+            f"""SELECT l.src_id, l.dst_id, l.rel, l.kind, l.status, l.reversed, s.title AS src_title, d.title AS dst_title
                 FROM links l JOIN notes s ON s.id = l.src_id JOIN notes d ON d.id = l.dst_id
                 WHERE (l.src_id IN ({marks}) OR l.dst_id IN ({marks})) AND l.dst_id IS NOT NULL
                   AND COALESCE(l.status, '') NOT IN ('rejected')""", (*seeds, *seeds))
@@ -333,6 +333,8 @@ class SearchService:
                 seed, other, direction, seed_title = r["dst_id"], r["src_id"], "in", r["dst_title"]
             if other == seed or other not in allowed:
                 continue
+            if r["reversed"]:  # written from the other end ("caused_by"): the relation points the other way
+                direction = "in" if direction == "out" else "out"
             share = GRAPH_EXISTING if other in scores else GRAPH_NEW
             value = scores[seed] * link_weight(r["kind"], r["status"]) * share
             reason = {"kind": "graph", "via_id": seed, "via_title": seed_title, "rel": r["rel"],

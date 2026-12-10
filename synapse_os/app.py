@@ -112,6 +112,18 @@ class Synapse:
         return BackupService(self)
 
     @cached_property
+    def graph(self):
+        from .knowledge.graph import GraphService
+
+        return GraphService(self)
+
+    @cached_property
+    def discovery(self):
+        from .knowledge.discovery import DiscoveryService
+
+        return DiscoveryService(self)
+
+    @cached_property
     def voice(self):
         from .voice import VoiceService
 

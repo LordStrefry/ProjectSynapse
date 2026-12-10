@@ -1,4 +1,4 @@
-"""Background maintenance loops started by the server (embeddings, backups, housekeeping).
+"""Background maintenance loops started by the server (embeddings, backups, housekeeping, discoveries).
 
 Each loop is defensive: failures are logged and retried later, never crash the server.
 None of these loops contacts the internet.
@@ -46,9 +46,16 @@ def start_workers(app: "Synapse", stop: threading.Event) -> list[threading.Threa
         if app.config.backup.enabled and hasattr(app, "backups"):
             app.backups.maybe_scheduled_backup()
 
+    def discoveries():
+        # Local analysis of the knowledge base only; approving a suggestion is what starts any research.
+        if app.db.get_meta("discovery_epoch") != app.db.get_meta("index_epoch"):
+            app.discovery.refresh()
+            app.db.set_meta("discovery_epoch", app.db.get_meta("index_epoch") or "0")
+
     threads.append(_loop("embeddings", 5.0, stop, embed))
     threads.append(_loop("housekeeping", 3600.0, stop, housekeeping))
     threads.append(_loop("backups", 600.0, stop, backups))
+    threads.append(_loop("discoveries", 1800.0, stop, discoveries))
     # Run one embedding pass soon after startup.
     threading.Timer(1.0, lambda: (not stop.is_set()) and _safe(embed)).start()
     return threads

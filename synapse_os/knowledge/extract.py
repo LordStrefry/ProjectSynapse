@@ -18,7 +18,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from ..schema import EPISTEMIC_CATEGORIES, RELATION_TYPES, canonical_relation
+from ..schema import EPISTEMIC_CATEGORIES, RELATION_TYPES, resolve_relation
 from ..util import STOPWORDS, light_stem, normalize_name, tokenize
 from .classifier import valid_domain
 
@@ -365,7 +365,9 @@ def validate_extraction(data, *, valid_sources: set[int], known_names: set[str] 
         if not isinstance(item, dict):
             continue
         src, dst = _clean_name(item.get("source")), _clean_name(item.get("target"))
-        rel = canonical_relation(str(item.get("relation") or ""))
+        rel, flipped = resolve_relation(str(item.get("relation") or ""))
+        if flipped:  # "A caused_by B" is recorded as "B causes A"
+            src, dst = dst, src
         if not src or not dst or normalize_name(src) == normalize_name(dst):
             ex.dropped.append("relation with missing or identical endpoints")
             continue

@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from . import __version__
 from .config import PRIVACY_ORDER, privacy_rank
+from .schema import relation_info
 from .util import iso
 from .vault.markdown import split_frontmatter
 
@@ -206,10 +207,16 @@ def export_knowledge(app, dest: Path | str, *, max_privacy: str = "academic-conf
             for r in db.query("SELECT * FROM links ORDER BY id"):
                 if not ok(r["src_id"]) or (r["dst_id"] is not None and not ok(r["dst_id"])):
                     continue
+                # Oriented as the relation reads: a link written "caused_by" in note A to B is "B causes A".
+                # "declared_in" is the note whose text contains the relation.
+                here = {"id": r["src_id"], "name": None}
+                there = {"id": r["dst_id"], "name": r["dst_name"]}
+                start, end = (there, here) if r["reversed"] else (here, there)
                 relations.append({
-                    "source": r["src_id"], "target": r["dst_id"], "target_name": r["dst_name"], "relation": r["rel"],
-                    "kind": r["kind"], "confidence": r["confidence"], "evidence": r["evidence"], "status": r["status"],
-                    "sources": _loads(r["sources"], []), "asserted_by": r["by"],
+                    "source": start["id"], "source_name": start["name"], "target": end["id"], "target_name": end["name"],
+                    "relation": r["rel"], "label": relation_info(r["rel"]).label, "kind": r["kind"],
+                    "confidence": r["confidence"], "evidence": r["evidence"], "status": r["status"],
+                    "sources": _loads(r["sources"], []), "asserted_by": r["by"], "declared_in": r["src_id"],
                 })
             claims = [{"id": c["id"], "note_id": c["note_id"], "text": scrub(c["note_id"], c["text"]),
                        "status": c["status"],
@@ -254,10 +261,9 @@ def export_knowledge(app, dest: Path | str, *, max_privacy: str = "academic-conf
                         [[n[k] for k in ("id", "path", "title", "type", "domain", "domains", "tags", "privacy",
                                          "status", "evidence", "importance", "created", "updated", "word_count",
                                          "summary")] for n in note_records])
-                out.csv("csv/relations.csv", ["source", "target", "target_name", "relation", "kind", "confidence",
-                                              "evidence", "status", "sources", "asserted_by"],
-                        [[r[k] for k in ("source", "target", "target_name", "relation", "kind", "confidence",
-                                         "evidence", "status", "sources", "asserted_by")] for r in relations])
+                columns = ["source", "source_name", "target", "target_name", "relation", "label", "kind", "confidence",
+                           "evidence", "status", "sources", "asserted_by", "declared_in"]
+                out.csv("csv/relations.csv", columns, [[r[k] for k in columns] for r in relations])
                 out.csv("csv/claims.csv", ["id", "note_id", "text", "status", "evidence", "confidence", "sources",
                                            "asserted_by", "added"],
                         [[c[k] for k in ("id", "note_id", "text", "status", "evidence", "confidence", "sources",
@@ -299,7 +305,7 @@ def _graphml(notes: list[dict], relations: list[dict]) -> str:
             attrs["importance"] = n["importance"]
         graph.add_node(n["id"], **attrs)
     for r in relations:
-        if not r["target"]:
+        if not r["source"] or not r["target"]:
             continue  # unresolved links have no node to point at
         attrs = {"relation": r["relation"], "kind": r["kind"], "evidence": r["evidence"] or "",
                  "status": r["status"] or "", "asserted_by": r["asserted_by"] or "",

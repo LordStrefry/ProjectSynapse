@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ...schema import NOTE_TYPES, PRIVACY_CLASSES, TYPE_FOLDERS
+from ...schema import NOTE_TYPES, PRIVACY_CLASSES, TYPE_FOLDERS, relation_phrase
 from ...util import loads
 from ...vault.fs import ConflictError, VaultPathError
 from ...vault.markdown import parse_note
@@ -85,12 +85,16 @@ def get_note(note_id: str, app=Depends(core), dev: Device = Depends(require("rea
         raise HTTPException(404, "No such note") from exc
     parsed = parse_note(text, row["path"])
     db = app.db
-    outgoing = [dict(r) for r in db.query(
-        "SELECT l.rel, l.kind, l.status, l.confidence, l.evidence, l.dst_id, l.dst_name, l.by, n.title AS dst_title, "
-        "n.type AS dst_type FROM links l LEFT JOIN notes n ON n.id = l.dst_id WHERE l.src_id = ? "
+    # "label" says how each link reads from this note: (A, causes, B) is "causes" from A and "is caused by" from B,
+    # and a link written with an inverse spelling ("caused_by") is marked reversed.
+    outgoing = [{**dict(r), "reversed": bool(r["reversed"]), "label": relation_phrase(r["rel"], r["reversed"], "out")}
+                for r in db.query(
+        "SELECT l.rel, l.kind, l.status, l.confidence, l.evidence, l.dst_id, l.dst_name, l.by, l.reversed, "
+        "n.title AS dst_title, n.type AS dst_type FROM links l LEFT JOIN notes n ON n.id = l.dst_id WHERE l.src_id = ? "
         "ORDER BY l.kind != 'relation', l.rel", (row["id"],))]
-    incoming = [dict(r) for r in db.query(
-        "SELECT l.rel, l.kind, l.status, l.confidence, l.src_id, n.title AS src_title, n.type AS src_type "
+    incoming = [{**dict(r), "reversed": bool(r["reversed"]), "label": relation_phrase(r["rel"], r["reversed"], "in")}
+                for r in db.query(
+        "SELECT l.rel, l.kind, l.status, l.confidence, l.src_id, l.reversed, n.title AS src_title, n.type AS src_type "
         "FROM links l JOIN notes n ON n.id = l.src_id WHERE l.dst_id = ? AND l.src_id != ? ORDER BY l.kind != 'relation', "
         "n.title", (row["id"], row["id"]))]
     claims = [{**dict(r), "sources": loads(r["sources"], []), "attrs": loads(r["attrs"], {})}

@@ -18,7 +18,7 @@ from typing import Callable
 
 from ..db import Database
 from ..events import EventBus
-from ..schema import canonical_relation, relation_info
+from ..schema import relation_info, resolve_relation
 from ..util import dumps, iso, normalize_name, sha256_text, short_hash, stable_id, utcnow
 from .fs import VaultFS
 from .markdown import ParsedNote, as_list, link_name, parse_note, strip_markdown
@@ -29,7 +29,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,63}$")
 _CONFLICT_NAME_RE = re.compile(r"(?i)(sync-conflict|conflicted copy|\(conflict\)|\bconflict \d|\.conflict)")
 CHUNK_TARGET = 1100
 # Bump when the layout of derived tables changes; startup then rebuilds them from the vault.
-DERIVED_VERSION = 3
+DERIVED_VERSION = 4
 
 
 @dataclass
@@ -264,7 +264,7 @@ class Indexer:
         # Links: wikilinks, typed relations, source references
         seen_links: set[tuple[str, str]] = set()
         for rel_item in parsed.relations:
-            key = canonical_relation(rel_item.rel)
+            key, reversed_ = resolve_relation(rel_item.rel)
             info = relation_info(key)
             attrs = rel_item.attrs
             sources = [s.strip() for s in str(attrs.get("sources", "")).split(",") if s.strip()]
@@ -274,12 +274,12 @@ class Indexer:
             except ValueError:
                 confidence = None
             conn.execute(
-                """INSERT INTO links(src_id, dst_name, rel, kind, confidence, evidence, status, sources, by, line, attrs)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO links(src_id, dst_name, rel, kind, confidence, evidence, status, sources, by, line, attrs,
+                                     reversed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (note_id, rel_item.target, info.key, "relation", confidence, attrs.get("evidence"), status,
-                 dumps(sources), attrs.get("by") or "user", rel_item.line, dumps(attrs)),
+                 dumps(sources), attrs.get("by") or "user", rel_item.line, dumps(attrs), int(reversed_)),
             )
-            seen_links.add((normalize_name(rel_item.target), info.key))
+            seen_links.add((normalize_name(rel_item.target), ("~" if reversed_ else "") + info.key))
         for wl in parsed.wikilinks:
             name = link_name(wl.target)
             if not name or wl.section == "relationships":

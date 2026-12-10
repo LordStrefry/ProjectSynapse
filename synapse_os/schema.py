@@ -197,7 +197,7 @@ RELATION_TYPES: dict[str, RelationType] = {r.key: r for r in _REL}
 # Natural-language spellings people use in Obsidian -> canonical key
 RELATION_SYNONYMS = {
     "is_a_component_of": "part_of", "component_of": "part_of", "is_part_of": "part_of",
-    "is_a_prerequisite_for": "prerequisite_for", "requires": "prerequisite_for",
+    "is_a_prerequisite_for": "prerequisite_for",
     "is_an_example_of": "example_of", "instance_of": "example_of", "is_a": "subtype_of",
     "is_a_type_of": "subtype_of", "type_of": "subtype_of", "subclass_of": "subtype_of",
     "is_an_application_of": "application_of", "is_derived_from": "derived_from",
@@ -205,21 +205,55 @@ RELATION_SYNONYMS = {
     "is_supported_by": "supported_by", "was_discovered_through": "discovered_through",
     "is_associated_with": "associated_with", "correlates_with": "associated_with",
     "correlated_with": "associated_with", "related": "related_to", "see_also": "related_to",
-    "caused_by": "causes", "leads_to": "causes", "results_in": "causes", "blocks": "inhibits",
+    "leads_to": "causes", "results_in": "causes", "blocks": "inhibits",
     "suppresses": "inhibits", "stimulates": "activates", "induces": "activates",
     "vector": "transmitted_by", "is_transmitted_by": "transmitted_by", "cures": "treats",
     "reduces_risk_of": "decreases_risk_of", "risk_factor_for": "increases_risk_of",
     "refutes": "contradicts", "conflicts_with": "contradicts", "similar_to": "analogous_to",
 }
 
+# Spellings that name a relation from the other end: "A caused_by B" is stored as "B causes A". The note that
+# contains the line keeps owning the link (it is re-indexed with that note); the link is marked reversed.
+INVERSE_SPELLINGS = {
+    "caused_by": "causes", "is_caused_by": "causes", "result_of": "causes", "is_a_result_of": "causes",
+    "contributed_to_by": "contributes_to", "prevented_by": "prevents", "is_prevented_by": "prevents",
+    "treated_by": "treats", "is_treated_by": "treats", "inhibited_by": "inhibits", "is_inhibited_by": "inhibits",
+    "activated_by": "activates", "is_activated_by": "activates", "transmits": "transmitted_by",
+    "vector_of": "transmitted_by", "is_vector_of": "transmitted_by", "infected_by": "infects",
+    "is_infected_by": "infects", "bound_by": "binds", "requires": "prerequisite_for", "depends_on": "prerequisite_for",
+    "has_prerequisite": "prerequisite_for", "has_subtype": "subtype_of", "has_example": "example_of",
+    "applied_as": "application_of", "gives_rise_to": "derived_from", "investigates": "investigated_by",
+    "measures": "measured_by", "used_by": "uses", "is_used_by": "uses", "led_to_discovery_of": "discovered_through",
+    "contains": "located_in", "mentioned_by": "mentions",
+}
+
 CAUSAL_CATEGORIES = {"causal", "mechanistic"}
 HEURISTIC_ALLOWED = {"related_to", "mentions", "links_to"}
 
 
-def canonical_relation(name: str) -> str:
+def resolve_relation(name: str) -> tuple[str, bool]:
+    """The canonical relation key for a spelling, and whether the spelling names it from the other end."""
     key = (name or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if key in INVERSE_SPELLINGS:
+        return INVERSE_SPELLINGS[key], True
     key = RELATION_SYNONYMS.get(key, key)
-    return key or "related_to"
+    return key or "related_to", False
+
+
+def canonical_relation(name: str) -> str:
+    """The canonical key, ignoring direction. Use ``resolve_relation`` wherever the endpoints matter."""
+    return resolve_relation(name)[0]
+
+
+def relation_phrase(key: str, reversed_: bool, perspective: str) -> str:
+    """How a stored link reads from one of its notes.
+
+    ``perspective`` is "out" for the note that contains the link and "in" for the note it points to. A link stored
+    as (A, causes, B) reads "causes" from A and "is caused by" from B; marked reversed, it means B causes A.
+    """
+    info = relation_info(key)
+    forward = (perspective == "out") != bool(reversed_)
+    return info.label if forward else info.inverse
 
 
 def relation_info(name: str) -> RelationType:
