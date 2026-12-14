@@ -47,7 +47,15 @@ PERMANENT = ("encrypted", "drm", "unreadable", "missing", "changed", "not-a-book
 
 
 class LibraryError(ValueError):
-    """A problem the user can act on (unsupported file, too large, not enough room, unknown document)."""
+    """A problem the user can act on (unsupported file, too large, not enough room, unknown document).
+
+    ``code`` says which kind it is when a caller needs to tell: ``bad-file`` (the file itself is not acceptable: the
+    wrong type, empty, not really a PDF), ``too-large`` (over the per-document limit), ``storage-limit`` (the library
+    would pass its configured size) and ``disk-space`` (the disk would be too full)."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def human_size(n: float) -> str:
@@ -150,11 +158,21 @@ class LibraryService:
         self._lock = threading.Lock()
         self._doc_locks: dict[str, threading.RLock] = {}
         self._last_event: dict[str, float] = {}
+        self._uploads = None
 
     # ================================================================================================ plumbing
     @property
     def cfg(self):
         return self.app.config.library
+
+    @property
+    def uploads(self):
+        """Resumable chunked uploads (``uploads.py``)."""
+        if self._uploads is None:
+            from .uploads import UploadManager
+
+            self._uploads = UploadManager(self)
+        return self._uploads
 
     @property
     def store(self) -> LibraryStore:
@@ -208,21 +226,23 @@ class LibraryService:
                 "limit_bytes": int(cfg.max_storage_gb * GB), "min_free_bytes": int(cfg.min_free_gb * GB),
                 "max_document_bytes": int(cfg.max_document_gb * GB)}
 
-    def check_room(self, size: int, *, adding: bool = True) -> None:
-        """Refuse a document that is too large, or that would use more storage than the limits allow."""
+    def check_room(self, size: int, *, adding: bool = True, reserved: int = 0) -> None:
+        """Refuse a document that is too large, or that would use more storage than the limits allow.
+
+        ``reserved`` is space already promised to unfinished uploads (what they have still to send)."""
         space = self.space()
         if size > space["max_document_bytes"]:
             raise LibraryError(f"This file is {human_size(size)}. The limit is {self.cfg.max_document_gb:g} GB per "
-                               "document (Settings → Library).")
+                               "document (Settings → Library).", "too-large")
         if not adding:
             return
-        if space["stored_bytes"] + space["spool_bytes"] + size > space["limit_bytes"]:
+        if space["stored_bytes"] + space["spool_bytes"] + reserved + size > space["limit_bytes"]:
             raise LibraryError(f"The library would pass its limit of {self.cfg.max_storage_gb:g} GB "
                                f"({human_size(space['stored_bytes'])} is used). Remove books you no longer need, or "
-                               "raise the limit in Settings → Library.")
-        if space["free_bytes"] - size < space["min_free_bytes"]:
+                               "raise the limit in Settings → Library.", "storage-limit")
+        if space["free_bytes"] - reserved - size < space["min_free_bytes"]:
             raise LibraryError(f"This computer has {human_size(space['free_bytes'])} free; SYNAPSE keeps at least "
-                               f"{self.cfg.min_free_gb:g} GB free. Free some disk space first.")
+                               f"{self.cfg.min_free_gb:g} GB free. Free some disk space first.", "disk-space")
 
     # ================================================================================================ adding
     def _final_path(self, sha: str, kind: str) -> Path:
@@ -245,12 +265,14 @@ class LibraryService:
     def add_file(self, path: str | Path, *, filename: str | None = None, mode: str = "copy",
                  privacy: str | None = None, project: str | None = None, title: str | None = None,
                  source: str = "local", origin: str = "user", when: str | None = None, run_now: bool = False,
-                 device: str | None = None) -> dict:
+                 device: str | None = None, known_sha256: str | None = None) -> dict:
         """Register one PDF or EPUB and queue its import.
 
         ``mode``: ``copy`` keeps a copy in SYNAPSE's library folder; ``reference`` reads the file where it is (it is
         never moved, changed or deleted); ``adopt`` takes over a file SYNAPSE itself made (a finished upload) by
-        renaming it into the library. Returns ``{"duplicate", "doc", "message", "task"}``."""
+        renaming it into the library. ``known_sha256`` is only for a caller that has just hashed this very file
+        (the upload manager): it saves a second pass over a multi-gigabyte file. Returns
+        ``{"duplicate", "doc", "message", "task"}``."""
         from ..ingest.service import clean_filename
 
         if mode not in ("copy", "reference", "adopt"):
@@ -261,7 +283,7 @@ class LibraryService:
         if kind is None:
             raise LibraryError(f"{name}: only PDF and EPUB books can be imported into the library "
                                f"(this is a {Path(name).suffix or 'file without an extension'}). Other files go "
-                               "through Documents.")
+                               "through Documents.", "bad-file")
         if privacy is not None and privacy not in PRIVACY_ORDER:
             raise LibraryError(f"Unknown privacy class '{privacy}'. Use one of: {', '.join(PRIVACY_ORDER)}.")
         privacy = privacy or self.app.config.privacy.default_document_privacy
@@ -271,10 +293,10 @@ class LibraryService:
         except OSError as exc:
             raise LibraryError(f"{name}: the file cannot be read ({exc.strerror or exc}).") from exc
         if not src.is_file() or size == 0:
-            raise LibraryError(f"{name}: the file is empty or is not a regular file.")
+            raise LibraryError(f"{name}: the file is empty or is not a regular file.", "bad-file")
         if not sniff(src, kind):
             raise LibraryError(f"{name}: this does not look like a real {kind.upper()} file (its first bytes are "
-                               "wrong). Was it renamed or cut off?")
+                               "wrong). Was it renamed or cut off?", "bad-file")
         self.check_room(size, adding=mode == "copy")
         tmp: Path | None = None
         if mode == "copy":
@@ -285,9 +307,10 @@ class LibraryService:
                 sha = copy_with_hash(src, tmp)
             except OSError as exc:
                 tmp.unlink(missing_ok=True)
-                raise LibraryError(f"{name}: could not be copied ({exc.strerror or exc}). Is the disk full?") from exc
+                raise LibraryError(f"{name}: could not be copied ({exc.strerror or exc}). Is the disk full?",
+                                   "disk-space") from exc
         else:
-            sha = sha256_file(src)
+            sha = known_sha256 or sha256_file(src)  # ``known_sha256``: computed from this file a moment ago
         dup = self.duplicate_of(sha)
         if dup is not None:
             if tmp is not None:
@@ -577,6 +600,7 @@ class LibraryService:
                 fixed.append(doc["id"])
             else:
                 self.reconcile(doc, task)
+        self.uploads.recover()
         self.cleanup_spool()
         return fixed
 

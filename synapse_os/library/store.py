@@ -27,7 +27,7 @@ PAGE = 10 ** 3
 MAX_PARTS = PAGE - 1
 MAX_PAGES = SEQ // PAGE - 1
 PASSAGE_CHARS = 3500
-JSON_COLUMNS = ("authors", "labels", "details", "sensitive", "options")
+JSON_COLUMNS = ("authors", "labels", "details", "sensitive", "options", "errors")
 
 
 class LibraryDB(Database):
@@ -314,6 +314,50 @@ class LibraryStore:
 
     def delete_upload(self, upload_id: str) -> None:
         self.db.execute("DELETE FROM uploads WHERE id = ?", (upload_id,))
+
+    def doc_by_name_size(self, name: str, size: int) -> dict | None:
+        """A book already here with this file name and size (a hint that an upload is a second copy)."""
+        row = self.db.one("SELECT * FROM docs WHERE original_name = ? AND size = ? AND status != 'removed' "
+                          "ORDER BY created DESC LIMIT 1", (name, size))
+        return self._view(row, full=False) if row else None
+
+    # ================================================================================================ folders
+    def create_folder_import(self, *, path: str, recursive: bool, mode: str, privacy: str | None,
+                             project: str | None, origin: str, again: bool) -> dict:
+        import_id, now = new_id("fld", 10), iso()
+        self.db.execute(
+            "INSERT INTO folder_imports(id, path, recursive, mode, privacy, project, origin, again, status, errors, "
+            "created, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (import_id, path, int(recursive), mode, privacy, project, origin, int(again), "queued", dumps([]),
+             now, now))
+        return self.folder_import(import_id)  # type: ignore[return-value]
+
+    def folder_import(self, import_id: str) -> dict | None:
+        row = self.db.one("SELECT * FROM folder_imports WHERE id = ?", (import_id,))
+        return self._view(row) if row else None
+
+    def folder_imports(self, *, limit: int = 20) -> list[dict]:
+        return [self._view(r) for r in self.db.query("SELECT * FROM folder_imports ORDER BY created DESC, id DESC "
+                                                     "LIMIT ?", (limit,))]
+
+    def update_folder_import(self, import_id: str, **fields: Any) -> None:
+        fields["updated"] = iso()
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        values = [dumps(v) if k in JSON_COLUMNS and v is not None else v for k, v in fields.items()]
+        self.db.execute(f"UPDATE folder_imports SET {cols} WHERE id = ?", (*values, import_id))
+
+    def seen(self, path: str) -> dict | None:
+        row = self.db.one("SELECT * FROM seen_files WHERE path = ?", (path,))
+        return dict(row) if row else None
+
+    def mark_seen(self, path: str, *, size: int, mtime_ns: int, outcome: str, job: str | None = None,
+                  sha256: str | None = None, doc_id: str | None = None, detail: str | None = None) -> None:
+        self.db.execute(
+            "INSERT INTO seen_files(path, size, mtime_ns, sha256, doc_id, job, outcome, detail, seen) "
+            "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size = excluded.size, "
+            "mtime_ns = excluded.mtime_ns, sha256 = excluded.sha256, doc_id = excluded.doc_id, "
+            "job = excluded.job, outcome = excluded.outcome, detail = excluded.detail, seen = excluded.seen",
+            (path, size, mtime_ns, sha256, doc_id, job, outcome, (detail or "")[:300] or None, iso()))
 
     def close(self) -> None:
         self.db.close()

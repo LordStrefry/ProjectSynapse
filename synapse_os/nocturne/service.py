@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..proclock import ProcessLock, is_alive
@@ -24,8 +25,8 @@ from . import planner
 from .gaps import GapService
 from .gates import QUEUES as QUEUE_LABELS
 from .gates import Sensors, evaluate, next_window_start
-from .store import (ACTIVE, DEFAULT_QUEUE, KINDS, QUEUES, SUCCESS, TaskError, TaskStore, dedupe_key,
-                    next_run)
+from .store import (ACTIVE, DEFAULT_QUEUE, INTERNAL_KINDS, KINDS, QUEUES, SUCCESS, TaskError, TaskStore,
+                    dedupe_key, next_run)
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +108,9 @@ class Nocturne:
         kind = kind or planner.classify(request)
         if kind not in KINDS:
             raise TaskError(f"Unknown kind of task {kind!r}.")
+        if kind in INTERNAL_KINDS:
+            raise TaskError(f"{KINDS[kind]} tasks are created by the library when you add a book or a folder, "
+                            "not submitted by hand.")
         if kind == "monitor":
             request = self._with_journals(request, journals or [])
         elif journals:
@@ -165,10 +169,25 @@ class Nocturne:
                   "local_only": True}
         task = self.store.insert(
             title=f"Import: {truncate(name, 150)}", request=f"Import the document {truncate(name, 200)} ({doc['id']})",
-            kind="import", queue="ingest", priority=PRIORITY["ingest"], origin=origin if origin in ("user", "phone", "system")
-            else "user", privacy=doc.get("privacy") or "private", budget=budget, scheduled_for=scheduled,
+            kind="import", queue="ingest", priority=PRIORITY["ingest"],
+            origin=origin if origin in ("user", "phone", "system") else "user",
+            privacy=doc.get("privacy") or "private", budget=budget, scheduled_for=scheduled,
             max_attempts=max(self.cfg.max_attempts, 3), origin_ref=doc["id"],
             key=f"import:{doc['id']}:{new_id('r', 4)}" if rerun else f"import:{doc['id']}", force=run_now)
+        self._wake.set()
+        return task
+
+    def submit_folder_import(self, job: dict, *, run_now: bool = False) -> dict:
+        """Queue the import of a folder of books (``library/folders.py``). ``job`` is the library's folder-import
+        row; it holds the folder and the options, so nothing in the task itself can name a path."""
+        budget = {**self.budget(), "max_minutes": IMPORT_MINUTES, "max_requests": 0, "max_model_calls": 0,
+                  "local_only": True}
+        folder = truncate(Path(job["path"]).name or job["path"], 150)
+        task = self.store.insert(
+            title=f"Import folder: {folder}", request=f"Import the books in the folder {folder} ({job['id']})",
+            kind="import-folder", queue="ingest", priority=PRIORITY["ingest"] + 1, origin="user",
+            privacy=job.get("privacy") or "private", budget=budget, max_attempts=max(self.cfg.max_attempts, 3),
+            origin_ref=job["id"], key=f"import-folder:{job['id']}", force=run_now)
         self._wake.set()
         return task
 
@@ -356,7 +375,7 @@ class Nocturne:
                 f"Finished with {len(important)} finding(s) for your review" if important else "Finished")
             store.set_state(ctx.id, state, message, only_from=allowed_from, result=result, progress=1.0)
             final = state
-        if task["kind"] == "import":
+        if task["kind"] in INTERNAL_KINDS:
             pass  # an import is not research: it has no report (the book's note says what was imported)
         elif task["parent_id"] is None:
             try:

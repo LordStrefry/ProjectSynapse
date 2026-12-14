@@ -23,6 +23,9 @@ UPLOAD_PATHS = ("/api/ingest/upload", "/api/voice/transcribe", "/api/backups/imp
 # Backup archives hold a whole vault; only admin devices may upload them (authentication runs before the body is read).
 ARCHIVE_UPLOAD_PATH = "/api/backups/import"
 ARCHIVE_UPLOAD_LIMIT = 50 * 1024 ** 3
+# One piece of a resumable upload (PUT /api/uploads/{id}): a book is sent as many requests of at most one piece
+# (``library.chunk_mb``, a little more is allowed for the framing), so no request limit has to grow with the file.
+PIECE_PATH = "/api/uploads/"
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; "
@@ -160,6 +163,8 @@ class SecurityMiddleware:
                 return await self._reject(send, 403, "Missing X-SYNAPSE header (cross-site request protection).")
         if path == ARCHIVE_UPLOAD_PATH:
             limit = ARCHIVE_UPLOAD_LIMIT
+        elif method == "PUT" and path.startswith(PIECE_PATH) and path.count("/") == 3:
+            limit = (config.library.chunk_mb + 1) * 1024 * 1024
         else:
             limit = self.upload_limit if path.startswith(UPLOAD_PATHS) else JSON_LIMIT
         length = headers.get("content-length")

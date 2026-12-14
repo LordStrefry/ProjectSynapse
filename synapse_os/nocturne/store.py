@@ -54,10 +54,13 @@ KINDS = {
     "verify": "Check claims against their sources",
     "analyze": "Analyse added documents in depth",
     "import": "Import a large document",
+    "import-folder": "Import a folder of books",
 }
+# Kinds only the library creates: they carry no research request, and the task API refuses them.
+INTERNAL_KINDS = frozenset({"import", "import-folder"})
 DEFAULT_QUEUE = {"question": "interactive", "investigate": "deep", "learn": "background", "monitor": "background",
                  "gaps": "background", "contradictions": "deep", "verify": "background", "analyze": "background",
-                 "import": "ingest"}
+                 "import": "ingest", "import-folder": "ingest"}
 ORIGINS = ("user", "phone", "gap", "curriculum", "monitor", "system", "subtask")
 RECURRENCE = re.compile(r"^(daily|weekly|monthly|every (\d{1,3}) (hours?|days?|weeks?))$")
 LEASE_SECONDS = 300

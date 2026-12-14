@@ -543,12 +543,17 @@ HANDLERS: dict[str, Handler] = {
 
 
 def handler_for(kind: str) -> Handler:
-    if kind == "import":
-        if "import" not in HANDLERS:  # loaded on first use: the library package imports this module
-            from ..library.importer import ImportHandler
+    if kind in ("import", "import-folder"):
+        if kind not in HANDLERS:  # loaded on first use: the library package imports this module
+            if kind == "import":
+                from ..library.importer import ImportHandler
 
-            HANDLERS["import"] = ImportHandler()
-        return HANDLERS["import"]
+                HANDLERS[kind] = ImportHandler()
+            else:
+                from ..library.folders import FolderImportHandler
+
+                HANDLERS[kind] = FolderImportHandler()
+        return HANDLERS[kind]
     return HANDLERS.get(kind, HANDLERS["question"])
 
 
